@@ -61,3 +61,24 @@ GitHub Pagesで公開されているHTTPSのURLを対応ブラウザで開いて
 - 登録画面に「ハード自動判別スキャン」を追加。Wii・GameCubeの品番パターンをハード未選択でも検索し、認識候補を映像上にハード名付きで表示します。候補をタップするとハード・品番・地域を登録欄へ反映します。
 - カメラは背面カメラ・高解像度（幅1920px/高さ1080pxを理想値）を要求し、中央の細い横帯を切り出して2〜4倍に拡大してOCRへ渡します。端末が要求解像度に対応しない場合はブラウザが利用可能な解像度を選びます。
 - OCRはTesseract.jsを継続使用します。Googleレンズと同等の認識精度は保証せず、実機での比較確認が必要です。
+
+## v32 OCRスキャン線調整
+- 固定の中央スキャン帯を廃止し、カメラ映像上に細い横線を表示します。
+- スライダーで品番の高さに合わせて読み取り線を上下できます。
+- OCRには線の位置を中心とした細い横帯だけを切り出して渡します。
+- パッケージ上の品番位置は一定ではないため、読み取り線を合わせてから再スキャンしてください。
+
+
+## v32 OCRスキャン線調整
+- 固定の中央スキャン帯を廃止し、カメラ映像上に細い横線を表示します。
+- スライダーで品番の高さに合わせて読み取り線を上下できます。
+- OCRには線の位置を中心とした細い横帯だけを切り出して渡します。
+- パッケージ上の品番位置は一定ではないため、読み取り線を合わせてから再スキャンしてください。
+
+
+## v33 OCR / hardware detection update
+- Primary OCR: official PaddleOCR.js browser SDK (PP-OCRv5, English model) with full-frame text detection and recognition.
+- Fallback: Tesseract.js if PaddleOCR cannot load or returns no text.
+- OCR model/runtime files are loaded from CDN on first use; internet access is required. PaddleOCR model initialization may take time and use substantial memory on mobile devices.
+- Added package-code pattern classification for Nintendo DS/3DS/Switch, Game Boy Advance, and selected PlayStation code families. These are recognition/classification patterns only; automatic title lookup is not implied unless a hardware-specific title source is configured.
+- Wii and GameCube retain their dedicated package-code parsing and title lookup paths.

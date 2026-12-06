@@ -323,3 +323,33 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .ocr-guide-frame{height:7%;top:46.5%;bottom:auto;left:3%;right:3%;border-radius:3px}
 .ocr-guide-frame span{top:-1.55rem}
 #autoOcrScan{font-size:.78rem;white-space:nowrap}
+
+/* v32: single horizontal scan line with adjustable vertical position */
+.ocr-camera-stage{aspect-ratio:auto;min-height:0}
+.ocr-camera-stage video{width:100%;height:auto;max-height:68dvh;object-fit:contain}
+.ocr-guide-frame{position:absolute;left:2%;right:2%;top:76%;bottom:auto;height:0;border:0;border-top:2px solid #65e6a0;border-radius:0;box-shadow:0 0 0 999px #0000;pointer-events:none}
+.ocr-guide-frame::after{content:"";position:absolute;left:0;right:0;top:-5px;height:8px;background:#65e6a0;opacity:.18}
+.ocr-guide-frame span{top:-1.55rem;left:0}
+.ocr-line-control{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 12px;margin:10px 0}
+.ocr-line-control label{font-size:.82rem;font-weight:650}
+.ocr-line-control input{width:100%;accent-color:#27a86a}
+.ocr-line-control span{grid-column:1/-1;font-size:.72rem;color:var(--muted)}
+@media(max-width:520px){.ocr-camera-stage video{max-height:56dvh}.ocr-line-control{grid-template-columns:1fr}.ocr-line-control span{grid-column:1}}
+
+
+/* v32: single horizontal scan line with adjustable vertical position */
+.ocr-camera-stage{aspect-ratio:auto;min-height:0}
+.ocr-camera-stage video{width:100%;height:auto;max-height:68dvh;object-fit:contain}
+.ocr-guide-frame{position:absolute;left:2%;right:2%;top:76%;bottom:auto;height:0;border:0;border-top:2px solid #65e6a0;border-radius:0;box-shadow:none;pointer-events:none}
+.ocr-guide-frame::after{content:"";position:absolute;left:0;right:0;top:-5px;height:8px;background:#65e6a0;opacity:.18}
+.ocr-guide-frame span{top:-1.55rem;left:0}
+.ocr-line-control{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 12px;margin:10px 0}
+.ocr-line-control label{font-size:.82rem;font-weight:650}
+.ocr-line-control input{width:100%;accent-color:#27a86a}
+.ocr-line-control span{grid-column:1/-1;font-size:.72rem;color:var(--muted)}
+@media(max-width:520px){.ocr-camera-stage video{max-height:56dvh}.ocr-line-control{grid-template-columns:1fr}.ocr-line-control span{grid-column:1}}
+
+/* v33: full-frame text detection; guide line is visual aid only */
+.ocr-guide-frame{left:2%;right:2%;height:0;border:0;border-top:1px dashed #65e6a0;box-shadow:none;background:transparent;pointer-events:none}
+.ocr-guide-frame::after{display:none}
+.ocr-guide-frame span{background:#102318;color:#b8f5d2}

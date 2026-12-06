@@ -67,12 +67,13 @@
 
 <dialog id="codeOcrDialog" class="ocr-dialog">
   <div class="dialog-head"><div><div class="eyebrow">PACKAGE CODE SCANNER</div><h2>品番をスキャン</h2></div><button type="button" id="closeCodeOcr" class="icon-btn" aria-label="閉じる">✕</button></div>
-  <p class="small muted">ハードを選ぶ必要はありません。品番を中央の細い横枠に合わせてください。Wii・ゲームキューブの形式を自動判別し、認識した品番をタップして確定できます。</p>
+  <p class="small muted">ハードを選ぶ必要はありません。カメラ映像全体から品番らしい文字列を探します。認識候補をタップして確定できます。Wii・ゲームキューブに加え、Nintendo DS/3DS/Switch、GBA、PlayStation系の一部品番形式を判別します。</p>
   <div class="ocr-camera-stage">
     <video id="ocrVideo" autoplay muted playsinline></video>
-    <div class="ocr-guide-frame" aria-hidden="true"><span>品番をこの枠に</span></div>
+    <div class="ocr-guide-frame" aria-hidden="true"><span>品番を画面内に映してください</span></div>
     <div id="ocrCandidates" class="ocr-candidates ocr-candidates-overlay" aria-live="polite"></div>
   </div>
+  <div class="ocr-line-control"><label for="ocrScanLine">ガイド線の位置（目安）</label><input id="ocrScanLine" type="range" min="5" max="95" value="76" step="1"><span>ガイド線は目安です。認識は映像全体から行います。</span></div>
   <p id="ocrScanStatus" class="small muted" role="status">カメラを起動しています…</p>
   <div class="inline-add ocr-fallback-actions"><button type="button" id="ocrManualScan" class="secondary" disabled>今の映像を再スキャン</button><button type="button" id="ocrChooseImage" class="secondary">画像から読み取る</button></div>
   <details class="ocr-debug"><summary>OCRが読み取った文字（確認用）</summary><textarea id="ocrRawText" rows="4" readonly></textarea></details>

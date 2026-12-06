@@ -334,19 +334,37 @@ $("region").addEventListener("input", () => {
 let ocrTargetEdition = "";
 let tesseractLoadPromise = null;
 let ocrWorkerPromise = null;
+let paddleOcrPromise = null;
+let paddleOcrUnavailable = false;
+let activeOcrEngine = "未初期化";
 let ocrCameraStream = null;
 let ocrScanActive = false;
 let ocrScanBusy = false;
 let ocrScanTimer = null;
 let lastOcrCandidate = "";
+let ocrScanLinePosition = 0.76;
+async function loadPaddleOcr() {
+  if (paddleOcrUnavailable) throw new Error("PaddleOCRはこの環境で利用できません");
+  if (!paddleOcrPromise) paddleOcrPromise = (async () => {
+    // Official PaddleOCR.js browser SDK. Detection + recognition scans the full frame,
+    // so the user does not need to align tiny package text to one fixed strip.
+    const module = await import("https://esm.sh/@paddleocr/paddleocr-js@0.4.2");
+    const PaddleOCR = module.PaddleOCR || module.default?.PaddleOCR;
+    if (!PaddleOCR?.create) throw new Error("PaddleOCR.jsを初期化できませんでした");
+    const engine = await PaddleOCR.create({ lang: "en", ocrVersion: "PP-OCRv5", ortOptions: { backend: "auto" } });
+    activeOcrEngine = "PaddleOCR PP-OCRv5";
+    return engine;
+  })().catch(error => { paddleOcrPromise = null; paddleOcrUnavailable = true; throw error; });
+  return paddleOcrPromise;
+}
 async function loadTesseract() {
   if (window.Tesseract) return window.Tesseract;
   if (!tesseractLoadPromise) tesseractLoadPromise = new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
     script.async = true;
-    script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("OCRライブラリを読み込めませんでした"));
-    script.onerror = () => { tesseractLoadPromise = null; reject(new Error("OCRライブラリを読み込めません。通信状態を確認してください")); };
+    script.onload = () => window.Tesseract ? resolve(window.Tesseract) : reject(new Error("Tesseractを読み込めませんでした"));
+    script.onerror = () => { tesseractLoadPromise = null; reject(new Error("Tesseractを読み込めません。通信状態を確認してください")); };
     document.head.appendChild(script);
   });
   return tesseractLoadPromise;
@@ -354,30 +372,77 @@ async function loadTesseract() {
 async function getOcrWorker() {
   const Tesseract = await loadTesseract();
   if (!ocrWorkerPromise) ocrWorkerPromise = Tesseract.createWorker("eng").then(async worker => {
-    try { await worker.setParameters({ tessedit_pageseg_mode: "7", tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()- " }); } catch (_) {}
+    try { await worker.setParameters({ tessedit_pageseg_mode: "11", tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()- ", load_system_dawg: "0", load_freq_dawg: "0" }); } catch (_) {}
+    activeOcrEngine = "Tesseract.js fallback";
     return worker;
   }).catch(error => { ocrWorkerPromise = null; throw error; });
   return ocrWorkerPromise;
 }
+function normalizeOcrText(raw) {
+  return String(raw || "").normalize("NFKC").toUpperCase()
+    .replace(/[–—−‐‑]/g, "-").replace(/[|]/g, "I")
+    .replace(/[（]/g, "(").replace(/[）]/g, ")")
+    .replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+}
 function suggestCodeFromOcr(raw, platform = "") {
-  const text = String(raw || "").normalize("NFKC").toUpperCase()
-    .replace(/[–—−‐‑]/g, "-").replace(/[|]/g, "I").replace(/[\r\n]+/g, " ");
-  // まずハード固有のパターンを全件探索し、ハード未選択でも判別する。
-  const wii = text.match(/RVL\s*[- ]?\s*([A-Z0-9])\s*[- ]?\s*([A-Z0-9]{4})(?:\s*[([]?\s*([A-Z]{3}|JAP|PAL|NTSC-U|NTSC-J)\s*[)\]]?)?/);
+  const text = normalizeOcrText(raw);
+  // Nintendo Wii: the middle character after RVL may vary (P/R/2/L etc.).
+  const wii = text.match(/RVL\s*[- ]?\s*([A-Z0-9])\s*[- ]?\s*([A-Z0-9]{4})(?:\s*[([]?\s*(JPN|USA|EUR|AUS|KOR|TWN|CHN|JAP|PAL|NTSC-U|NTSC-J)\s*[)\]]?)?/);
   if (wii) {
     const region = ({ JAP: "JPN", PAL: "EUR", "NTSC-U": "USA", "NTSC-J": "JPN" })[wii[3]] || wii[3] || "";
     return { code: `RVL-${wii[1]}-${wii[2]}${region ? `(${region})` : ""}`, platform: "Wii", region, serial: wii[2], confidenceType: "wii-pattern" };
   }
-  const gc = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*([A-Z]{3})/);
+  // GameCube retail/package code. Parenthesized three-letter group is retained as part of raw code,
+  // but not confused with the four-character title serial.
+  const gc = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*(JPN|USA|EUR|AUS|KOR|PAL)/);
   if (gc) return { code: gc[0].replace(/\s+/g, ""), platform: "GameCube", region: gc[3], serial: gc[2], confidenceType: "gc-pattern" };
   const gcPartial = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})/);
   if (gcPartial) return { code: gcPartial[0].replace(/\s+/g, ""), platform: "GameCube", region: "", serial: gcPartial[2], confidenceType: "gc-pattern" };
-  // 選択済みハードの場合のみ、他ハード用の汎用コード候補を許可。
+  // Nintendo handheld/home consoles: pattern-based hardware classification only;
+  // database lookup remains a separate capability and is not implied by recognition.
+  const nintendo = [
+    { re: /\b(CTR\s*[- ]?\s*P\s*[- ]?\s*[A-Z0-9]{4}[A-Z]?)\b/, platform: "Nintendo 3DS" },
+    { re: /\b(NTR\s*[- ]?\s*P?\s*[- ]?\s*[A-Z0-9]{4})\b/, platform: "Nintendo DS" },
+    { re: /\b(HAC\s*[- ]?\s*P\s*[- ]?\s*[A-Z0-9]{4}[A-Z]?)\b/, platform: "Nintendo Switch" },
+    { re: /\b(WUP\s*[- ]?\s*P\s*[- ]?\s*[A-Z0-9]{4}[A-Z]?)\b/, platform: "Wii U" },
+    { re: /\b(AGB\s*[- ]?\s*[A-Z0-9]{4})\b/, platform: "Game Boy Advance" }
+  ];
+  for (const item of nintendo) {
+    const match = text.match(item.re);
+    if (match) return { code: match[1].replace(/\s+/g, "").replace(/\//g, "/"), platform: item.platform, region: "", serial: match[1], confidenceType: "platform-pattern" };
+  }
+  // Sony product-code families. These identify likely hardware from the prefix;
+  // they do not yet claim automatic title-database lookup support.
+  const sony = [
+    { re: /\b((?:SCPS|SCES|SCUS|SLPS|SLES|SLUS|SIPS|PAPX|PCSG|PCSE|PCSH|PCSF|PCSB|ULJM|ULUS|ULES|ULKS|BLJM|BLUS|BLES|BCAS|BCES|PLJM|CUSA|PCSA|ELJM|PPSA)[- ]?[A-Z0-9]{4,6})\b/, platform: "PlayStation系" }
+  ];
+  for (const item of sony) {
+    const match = text.match(item.re);
+    if (match) {
+      const prefix = match[1].replace(/\s+/g, "").slice(0, 4);
+      const platform = /^(ULJ|ULU|ULE|ULK)/.test(prefix) ? "PSP" : /^(PCSG|PCSE|PCSH|PCSA)/.test(prefix) ? "PlayStation Vita" : /^(BLJ|BLU|BLE|BCA|BCE)/.test(prefix) ? "PlayStation 3" : /^(PLJ|CUSA)/.test(prefix) ? "PlayStation 4" : /^(ELJ|PPSA)/.test(prefix) ? "PlayStation 5" : "PlayStation";
+      return { code: match[1].replace(/\s+/g, ""), platform, region: "", serial: match[1], confidenceType: "platform-pattern" };
+    }
+  }
   if (platform) {
     const token = text.match(/\b[A-Z0-9][A-Z0-9._-]{3,18}[A-Z0-9]\b/);
     if (token) return { code: token[0], platform, region: "", serial: token[0], confidenceType: "generic" };
   }
   return null;
+}
+async function recognizeImage(image) {
+  try {
+    const engine = await loadPaddleOcr();
+    const results = await engine.predict(image);
+    const items = (results || []).flatMap(result => result.items || []);
+    const text = items.map(item => item.text || "").filter(Boolean).join(" ");
+    if (text) return { text, items, engine: "PaddleOCR PP-OCRv5" };
+  } catch (error) {
+    console.warn("PaddleOCR unavailable; using Tesseract fallback", error);
+  }
+  const worker = await getOcrWorker();
+  const result = await worker.recognize(image);
+  return { text: String(result?.data?.text || ""), items: [], engine: "Tesseract.js fallback" };
 }
 function showOcrCandidate(candidate) {
   const list = $("ocrCandidates");
@@ -399,37 +464,46 @@ function stopOcrCamera() {
   if (video) { video.pause(); video.srcObject = null; }
   if ($("ocrManualScan")) $("ocrManualScan").disabled = true;
 }
+function updateOcrScanLine() {
+  const slider = $("ocrScanLine"), guide = document.querySelector(".ocr-guide-frame");
+  if (!slider || !guide) return;
+  ocrScanLinePosition = Number(slider.value) / 100;
+  guide.style.top = `${slider.value}%`;
+}
+$("ocrScanLine").addEventListener("input", () => {
+  updateOcrScanLine();
+  if ($("ocrScanStatus")) $("ocrScanStatus").textContent = "読み取り線を品番の高さに合わせています。合わせたら再スキャンしてください。";
+});
+
 async function scanOcrFrame() {
   if (!ocrScanActive || ocrScanBusy) return;
   const video = $("ocrVideo"), canvas = $("ocrCanvas");
   if (!video || video.readyState < 2 || !video.videoWidth) { ocrScanTimer = setTimeout(scanOcrFrame, 500); return; }
   ocrScanBusy = true;
   try {
-    // 中央の細い棒状ガイドを高解像度で切り出し、拡大してOCRへ渡す。
-    const sx = Math.round(video.videoWidth * 0.04), sy = Math.round(video.videoHeight * 0.455);
-    const sw = Math.round(video.videoWidth * 0.92), sh = Math.max(64, Math.round(video.videoHeight * 0.09));
-    const scale = Math.min(4, Math.max(2, 2400 / sw));
-    canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
+    // PaddleOCR performs text detection over the entire frame. This avoids missing
+    // packages whose product code is not at a fixed vertical position.
+    const maxSide = 1800, ratio = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.round(video.videoWidth * ratio); canvas.height = Math.round(video.videoHeight * ratio);
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.filter = "grayscale(1) contrast(2.0)";
-    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    ctx.filter = "contrast(1.18) saturate(0.75)";
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     ctx.filter = "none";
-    const worker = await getOcrWorker();
-    const result = await worker.recognize(canvas);
-    const raw = String(result?.data?.text || "").trim();
+    const result = await recognizeImage(canvas);
+    const raw = String(result.text || "").trim();
     $("ocrRawText").value = raw;
     const candidate = suggestCodeFromOcr(raw, $("platform").value);
     if (candidate) showOcrCandidate(candidate);
-    else if (!lastOcrCandidate) $("ocrScanStatus").textContent = "品番を探しています。文字がはっきり映るように合わせてください。";
+    else if (!lastOcrCandidate) $("ocrScanStatus").textContent = `${result.engine}で画面全体を解析中。品番が映るようにカメラを動かしてください。`;
   } catch (error) {
     $("ocrScanStatus").textContent = error.message || "OCRを実行できませんでした。画像選択をお試しください。";
   } finally {
     ocrScanBusy = false;
-    if (ocrScanActive) ocrScanTimer = setTimeout(scanOcrFrame, 1100);
+    if (ocrScanActive) ocrScanTimer = setTimeout(scanOcrFrame, activeOcrEngine.startsWith("Paddle") ? 1800 : 1200);
   }
 }
 async function openOcrScanner(edition) {
-  ocrTargetEdition = edition || ""; lastOcrCandidate = ""; $("ocrManualScan").disabled = true;
+  ocrTargetEdition = edition || ""; lastOcrCandidate = ""; ocrScanLinePosition = 0.76; $("ocrScanLine").value = "76"; updateOcrScanLine(); $("ocrManualScan").disabled = true;
   $("ocrCandidates").innerHTML = ""; $("ocrRawText").value = "";
   $("ocrScanStatus").textContent = "カメラを起動しています…";
   $("codeOcrDialog").showModal();
@@ -437,10 +511,11 @@ async function openOcrScanner(edition) {
     $("ocrScanStatus").textContent = "このブラウザではカメラを起動できません。画像を選択してください。"; return;
   }
   try {
-    ocrCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 24, max: 30 } }, audio: false });
+    ocrCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 20, max: 30 } }, audio: false });
     const video = $("ocrVideo"); video.srcObject = ocrCameraStream;
     await video.play(); ocrScanActive = true; $("ocrManualScan").disabled = false;
-    $("ocrScanStatus").textContent = "ハードを選ばず、対応する品番形式を探しています…";
+    const cameraSettings = ocrCameraStream.getVideoTracks()[0]?.getSettings?.() || {};
+    $("ocrScanStatus").textContent = `全画面から品番を自動探索します（映像 ${cameraSettings.width || video.videoWidth}×${cameraSettings.height || video.videoHeight}）。初回はOCRモデルの読み込みに時間がかかります。`;
     scanOcrFrame();
   } catch (error) {
     stopOcrCamera();
@@ -461,10 +536,9 @@ $("codeOcrInput").addEventListener("change", async event => {
   if (!$("codeOcrDialog").open) $("codeOcrDialog").showModal();
   $("ocrScanStatus").textContent = "画像から文字を読み取っています…";
   try {
-    const worker = await getOcrWorker();
-    const result = await worker.recognize(file);
-    const raw = String(result?.data?.text || "").trim();
-    if (!raw) throw new Error("文字を読み取れませんでした。明るい場所で品番に近づいて撮影してください");
+    const result = await recognizeImage(file);
+    const raw = String(result?.text || "").trim();
+    if (!raw) throw new Error("文字を読み取れませんでした。明るさとピントを確認して再撮影してください");
     $("ocrRawText").value = raw;
     const candidate = suggestCodeFromOcr(raw, $("platform").value);
     if (candidate) showOcrCandidate(candidate);
