@@ -278,12 +278,14 @@ function wiiPackageRegionSuffix(region) {
   if (/^[A-Z]{3}$/.test(value)) return value;
   return "";
 }
-function getWiiMiddleCode(value) {
+function getWiiPackageParts(value) {
   const text = String(value || "").normalize("NFKC").trim().toUpperCase();
-  const packageMatch = text.match(/^RVL[-\s]?P[-\s]?([A-Z0-9]{4})(?:\s*[([]\s*[A-Z]{3}\s*[)\]])?$/);
-  if (packageMatch) return packageMatch[1];
-  return /^[A-Z0-9]{4}$/.test(text) ? text : "";
+  const m = text.match(/RVL\s*[- ]?\s*([A-Z0-9])\s*[- ]?\s*([A-Z0-9]{4})(?:\s*[([]\s*([A-Z]{3}|JAP|PAL|NTSC-U)\s*[)\]])?/);
+  if (m) return { prefix: m[1], middle: m[2], region: ({ JAP: "JPN", PAL: "EUR", "NTSC-U": "USA" })[m[3]] || m[3] || "" };
+  if (/^[A-Z0-9]{4}$/.test(text)) return { prefix: "P", middle: text, region: "" };
+  return { prefix: "P", middle: "", region: "" };
 }
+function getWiiMiddleCode(value) { return getWiiPackageParts(value).middle; }
 function renderCodeFields(existing = {}) {
   const selected = editionsSelected(); const box = $("editionCodes"); const wii = isWiiPlatformName($("platform").value);
   $("wiiCodeHelp").hidden = !wii;
@@ -291,11 +293,13 @@ function renderCodeFields(existing = {}) {
   if (wii) {
     const suffix = wiiPackageRegionSuffix($("region").value);
     box.innerHTML = selected.map(ed => {
-      const middle = getWiiMiddleCode(existing[ed]);
-      const full = middle && suffix ? `RVL-P-${middle}(${suffix})` : (middle ? `RVL-P-${middle}` : "");
-      return `<div class="code-row wii-code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="wii-code-composer"><span class="code-fixed">RVL-P-</span><input data-wii-middle="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(middle)}" placeholder="SMNJ" aria-label="${escapeHtml(ed)}の品番中央4文字"><span class="code-fixed" data-wii-suffix>${suffix ? `(${suffix})` : "（地域を選択）"}</span><input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(full)}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`;
+      const parts = getWiiPackageParts(existing[ed]);
+      const middle = parts.middle, prefix = parts.prefix || "P";
+      const full = middle ? `RVL-${prefix}-${middle}${suffix ? `(${suffix})` : ""}` : "";
+      return `<div class="code-row wii-code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="wii-code-composer"><span class="code-fixed">RVL-</span><input data-wii-prefix="${escapeHtml(ed)}" maxlength="1" pattern="[A-Za-z0-9]" value="${escapeHtml(prefix)}" aria-label="${escapeHtml(ed)}の品番識別文字"><span class="code-fixed">-</span><input data-wii-middle="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(middle)}" placeholder="SMNJ" aria-label="${escapeHtml(ed)}の品番中央4文字"><span class="code-fixed" data-wii-suffix>${suffix ? `(${suffix})` : "（地域を選択）"}</span><input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(full)}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`;
     }).join("");
     box.querySelectorAll("[data-wii-middle]").forEach(input => input.addEventListener("input", () => syncWiiCodeInput(input)));
+    box.querySelectorAll("[data-wii-prefix]").forEach(input => input.addEventListener("input", () => { const middle = box.querySelector(`[data-wii-middle="${CSS.escape(input.dataset.wiiPrefix)}"]`); if (middle) syncWiiCodeInput(middle); }));
     return;
   }
   box.innerHTML = selected.map(ed => `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><input data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(existing[ed] || "")}" placeholder="品番（任意）"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`).join("");
@@ -305,7 +309,9 @@ function syncWiiCodeInput(input) {
   const middle = input.value.trim().toUpperCase().slice(0, 4); input.value = middle;
   const suffix = wiiPackageRegionSuffix($("region").value);
   const hidden = row.querySelector("[data-code-edition]");
-  hidden.value = middle ? `RVL-P-${middle}${suffix ? `(${suffix})` : ""}` : "";
+  const prefixInput = row.querySelector("[data-wii-prefix]");
+  if (prefixInput) prefixInput.value = prefixInput.value.toUpperCase().slice(0, 1);
+  hidden.value = middle ? `RVL-${prefixInput?.value || "P"}-${middle}${suffix ? `(${suffix})` : ""}` : "";
   const suffixLabel = row.querySelector("[data-wii-suffix]");
   suffixLabel.textContent = suffix ? `(${suffix})` : "（地域を選択）";
 }
@@ -347,34 +353,41 @@ async function loadTesseract() {
 }
 async function getOcrWorker() {
   const Tesseract = await loadTesseract();
-  if (!ocrWorkerPromise) ocrWorkerPromise = Tesseract.createWorker("eng").catch(error => { ocrWorkerPromise = null; throw error; });
+  if (!ocrWorkerPromise) ocrWorkerPromise = Tesseract.createWorker("eng").then(async worker => {
+    try { await worker.setParameters({ tessedit_pageseg_mode: "7", tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789()- " }); } catch (_) {}
+    return worker;
+  }).catch(error => { ocrWorkerPromise = null; throw error; });
   return ocrWorkerPromise;
 }
-function suggestCodeFromOcr(raw, platform) {
-  const text = String(raw || "").normalize("NFKC").toUpperCase().replace(/[–—−‐‑]/g, "-").replace(/[\r\n]+/g, " ");
-  if (isWiiPlatformName(platform)) {
-    const full = text.match(/RVL\s*[- ]?\s*P\s*[- ]?\s*([A-Z0-9]{4})\s*[([]?\s*([A-Z]{3}|JAP|PAL|NTSC-U)\s*[)\]]?/);
-    if (full) return `RVL-P-${full[1]}(${({ JAP: "JPN", PAL: "EUR", "NTSC-U": "USA" })[full[2]] || full[2]})`;
-    const partial = text.match(/RVL\s*[- ]?\s*P\s*[- ]?\s*([A-Z0-9]{4})/);
-    if (partial) return `RVL-P-${partial[1]}`;
+function suggestCodeFromOcr(raw, platform = "") {
+  const text = String(raw || "").normalize("NFKC").toUpperCase()
+    .replace(/[–—−‐‑]/g, "-").replace(/[|]/g, "I").replace(/[\r\n]+/g, " ");
+  // まずハード固有のパターンを全件探索し、ハード未選択でも判別する。
+  const wii = text.match(/RVL\s*[- ]?\s*([A-Z0-9])\s*[- ]?\s*([A-Z0-9]{4})(?:\s*[([]?\s*([A-Z]{3}|JAP|PAL|NTSC-U|NTSC-J)\s*[)\]]?)?/);
+  if (wii) {
+    const region = ({ JAP: "JPN", PAL: "EUR", "NTSC-U": "USA", "NTSC-J": "JPN" })[wii[3]] || wii[3] || "";
+    return { code: `RVL-${wii[1]}-${wii[2]}${region ? `(${region})` : ""}`, platform: "Wii", region, serial: wii[2], confidenceType: "wii-pattern" };
   }
-  if (/gamecube|game cube|ニンテンドーゲームキューブ|\bgc\b/i.test(platform)) {
-    const gc = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*([A-Z]{3})/);
-    if (gc) return gc[0].replace(/\s+/g, "");
-    const gcPartial = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})/);
-    if (gcPartial) return gcPartial[0].replace(/\s+/g, "");
+  const gc = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*([A-Z]{3})/);
+  if (gc) return { code: gc[0].replace(/\s+/g, ""), platform: "GameCube", region: gc[3], serial: gc[2], confidenceType: "gc-pattern" };
+  const gcPartial = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})/);
+  if (gcPartial) return { code: gcPartial[0].replace(/\s+/g, ""), platform: "GameCube", region: "", serial: gcPartial[2], confidenceType: "gc-pattern" };
+  // 選択済みハードの場合のみ、他ハード用の汎用コード候補を許可。
+  if (platform) {
+    const token = text.match(/\b[A-Z0-9][A-Z0-9._-]{3,18}[A-Z0-9]\b/);
+    if (token) return { code: token[0], platform, region: "", serial: token[0], confidenceType: "generic" };
   }
-  const token = text.match(/\b[A-Z0-9][A-Z0-9._-]{3,18}[A-Z0-9]\b/);
-  return token ? token[0] : "";
+  return null;
 }
-function showOcrCandidate(code) {
+function showOcrCandidate(candidate) {
   const list = $("ocrCandidates");
-  if (!code) return;
-  const normalized = String(code).replace(/\s+/g, " ").trim();
-  if (normalized === lastOcrCandidate) return;
-  lastOcrCandidate = normalized;
-  list.innerHTML = `<button type="button" class="ocr-candidate" data-ocr-candidate="${escapeHtml(normalized)}"><span class="ocr-candidate-label">読み取った品番</span><strong>${escapeHtml(normalized)}</strong><span class="ocr-candidate-hint">タップして確定</span></button>`;
-  $("ocrScanStatus").textContent = "品番候補を検出しました。表示が正しければタップしてください。";
+  if (!candidate?.code) return;
+  const normalized = String(candidate.code).replace(/\s+/g, " ").trim();
+  const identity = `${candidate.platform}|${normalized}`;
+  if (identity === lastOcrCandidate) return;
+  lastOcrCandidate = identity;
+  list.innerHTML = `<button type="button" class="ocr-candidate" data-ocr-candidate="${escapeHtml(normalized)}" data-ocr-platform="${escapeHtml(candidate.platform || "")}"><span class="ocr-candidate-label">${escapeHtml(candidate.platform || "ハード不明")}・読み取った品番</span><strong>${escapeHtml(normalized)}</strong><span class="ocr-candidate-hint">タップして確定</span></button>`;
+  $("ocrScanStatus").textContent = `${candidate.platform || "ハード不明"}の品番候補です。正しければ表示をタップしてください。`;
 }
 function stopOcrCamera() {
   ocrScanActive = false; ocrScanBusy = false;
@@ -392,10 +405,15 @@ async function scanOcrFrame() {
   if (!video || video.readyState < 2 || !video.videoWidth) { ocrScanTimer = setTimeout(scanOcrFrame, 500); return; }
   ocrScanBusy = true;
   try {
-    const scale = Math.min(1, 1200 / video.videoWidth);
-    canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
+    // 中央の細い棒状ガイドを高解像度で切り出し、拡大してOCRへ渡す。
+    const sx = Math.round(video.videoWidth * 0.04), sy = Math.round(video.videoHeight * 0.455);
+    const sw = Math.round(video.videoWidth * 0.92), sh = Math.max(64, Math.round(video.videoHeight * 0.09));
+    const scale = Math.min(4, Math.max(2, 2400 / sw));
+    canvas.width = Math.round(sw * scale); canvas.height = Math.round(sh * scale);
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.filter = "grayscale(1) contrast(2.0)";
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+    ctx.filter = "none";
     const worker = await getOcrWorker();
     const result = await worker.recognize(canvas);
     const raw = String(result?.data?.text || "").trim();
@@ -419,16 +437,17 @@ async function openOcrScanner(edition) {
     $("ocrScanStatus").textContent = "このブラウザではカメラを起動できません。画像を選択してください。"; return;
   }
   try {
-    ocrCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    ocrCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 24, max: 30 } }, audio: false });
     const video = $("ocrVideo"); video.srcObject = ocrCameraStream;
     await video.play(); ocrScanActive = true; $("ocrManualScan").disabled = false;
-    $("ocrScanStatus").textContent = "品番を探しています…";
+    $("ocrScanStatus").textContent = "ハードを選ばず、対応する品番形式を探しています…";
     scanOcrFrame();
   } catch (error) {
     stopOcrCamera();
     $("ocrScanStatus").textContent = "カメラを起動できませんでした。権限を確認するか、画像を選択してください。";
   }
 }
+$("autoOcrScan").addEventListener("click", () => openOcrScanner(""));
 $("editionCodes").addEventListener("click", event => {
   const button = event.target.closest("[data-ocr-edition]");
   if (!button) return;
@@ -458,21 +477,37 @@ function closeCodeOcrDialog() { stopOcrCamera(); $("codeOcrDialog").close(); }
 $("closeCodeOcr").addEventListener("click", closeCodeOcrDialog);
 $("cancelCodeOcr").addEventListener("click", closeCodeOcrDialog);
 $("codeOcrDialog").addEventListener("close", stopOcrCamera);
-function applyRecognizedPackageCode(value) {
+function applyRecognizedPackageCode(value, detectedPlatform = "") {
   const normalized = String(value || "").normalize("NFKC").trim().toUpperCase();
+  if (detectedPlatform) {
+    const entries = getCategory("platform")?.entries || [];
+    const match = entries.find(item => detectedPlatform === "Wii" ? /\bwii\b/i.test(item.name) : detectedPlatform === "GameCube" ? /game\s*cube|gamecube|ゲームキューブ/i.test(item.name) : false);
+    if (match) $("platform").value = match.name;
+    else $("platform").value = detectedPlatform;
+    $("platform").dispatchEvent(new Event("change", { bubbles: true }));
+  }
   if (!normalized) { showToast("品番を認識できませんでした"); return; }
   if (isWiiPlatformName($("platform").value)) {
-    const match = normalized.match(/RVL[-\s]?P[-\s]?([A-Z0-9]{4})(?:\s*[([]\s*([A-Z]{3})\s*[)\]])?/i);
-    const middle = getWiiMiddleCode(normalized);
-    if (!middle) { showToast("Wiiの品番を特定できません。RVL-P-XXXX(地域) の形式を確認してください"); return; }
-    if (match?.[2]) $("region").value = match[2];
+    const selectedEditions = editionsSelected();
+    if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
+    if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
+    const parts = getWiiPackageParts(normalized);
+    const middle = parts.middle;
+    if (!middle) { showToast("Wiiの品番を特定できません。RVL-X-XXXX(地域) の形式を確認してください"); return; }
+    if (parts.region) $("region").value = parts.region;
     const old = {};
     $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
     old[ocrTargetEdition] = normalized;
     renderCodeFields(old);
     const middleInput = [...$("editionCodes").querySelectorAll("[data-wii-middle]")].find(input => input.dataset.wiiMiddle === ocrTargetEdition);
+    const prefixInput = [...$("editionCodes").querySelectorAll("[data-wii-prefix]")].find(input => input.dataset.wiiPrefix === ocrTargetEdition);
+    if (prefixInput) prefixInput.value = parts.prefix;
     if (middleInput) { middleInput.value = middle; syncWiiCodeInput(middleInput); }
   } else {
+    const selectedEditions = editionsSelected();
+    if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
+    if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
+    renderCodeFields();
     const input = [...$("editionCodes").querySelectorAll("[data-code-edition]")].find(item => item.dataset.codeEdition === ocrTargetEdition);
     if (input) input.value = normalized;
     const gcRegion = normalized.match(/DOL[-\s]?[A-Z0-9]{4}[-\s]([A-Z]{3})/i);
@@ -483,7 +518,7 @@ function applyRecognizedPackageCode(value) {
 }
 $("ocrCandidates").addEventListener("click", event => {
   const candidate = event.target.closest("[data-ocr-candidate]");
-  if (candidate) applyRecognizedPackageCode(candidate.dataset.ocrCandidate);
+  if (candidate) applyRecognizedPackageCode(candidate.dataset.ocrCandidate, candidate.dataset.ocrPlatform || "");
 });
 
 $("addEditionBtn").addEventListener("click", async () => {
@@ -910,8 +945,8 @@ async function loadGameTdbTitleIndex(platform) {
 function getPackageGameCodePrefix(serial, platform = "") {
   const value = String(serial || "").normalize("NFKC").trim().toUpperCase().replace(/[–—−]/g, "-");
   if (isWiiPlatformName(platform) || /RVL/.test(value)) {
-    const wii = value.match(/\bRVL[-\s]?P[-\s]?([A-Z0-9]{4})/) || value.match(/\bRVL[-\s]?([A-Z0-9]{4})/);
-    if (wii) return wii[1];
+    const middle = getWiiMiddleCode(value);
+    if (middle) return middle;
   }
   const gc = value.match(/GS\s*(?:\([A-Z]{3}\))?\s*[- ]?\s*DOL[-\s]?([A-Z0-9]{4})/);
   if (gc) return gc[1];

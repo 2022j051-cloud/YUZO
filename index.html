@@ -52,7 +52,7 @@
       <div class="field"><label for="platform">ハード <em>*</em></label><input id="platform" required autocomplete="off"><div id="platformSuggestions" class="autocomplete-suggestions" hidden></div></div>
       <div class="field"><label for="publisher">メーカー</label><input id="publisher" autocomplete="off"><div id="publisherSuggestions" class="autocomplete-suggestions" hidden></div></div>
     </div>
-    <div class="field"><label>所持エディション（複数選択可）</label><div id="editionOptions" class="chips"></div><div class="inline-add"><input id="customEdition" placeholder="独自のエディションを追加"><button type="button" id="addEditionBtn" class="secondary">追加</button></div></div>
+    <div class="field"><div class="inline-add" style="justify-content:space-between"><label>所持エディション（複数選択可）</label><button type="button" id="autoOcrScan" class="secondary">ハード自動判別スキャン</button></div><div id="editionOptions" class="chips"></div><div class="inline-add"><input id="customEdition" placeholder="独自のエディションを追加"><button type="button" id="addEditionBtn" class="secondary">追加</button></div></div>
     <div class="field"><label>品番（エディションごと）</label><div id="editionCodes" class="edition-codes"><small class="muted">エディションを選択すると入力欄が表示されます。</small></div><small id="wiiCodeHelp" class="muted" hidden>Wiiの品番は「RVL-P-SMNJ(JPN)」など、実物の表記を基準に扱います。地域表記は固定せず、パッケージから読み取った値を反映します。</small><input id="codeOcrInput" type="file" accept="image/*" capture="environment" hidden></div>
     <div class="field"><label for="region">地域</label><input id="region" list="regionOptions" placeholder="JA / US など"><datalist id="regionOptions"></datalist><small class="muted">例：JA、US、EU。画像URLでは ${region} として利用できます。</small></div>
     <div class="field"><label for="series">シリーズ</label><input id="series" autocomplete="off"><div id="seriesSuggestions" class="autocomplete-suggestions" hidden></div></div>
@@ -67,7 +67,7 @@
 
 <dialog id="codeOcrDialog" class="ocr-dialog">
   <div class="dialog-head"><div><div class="eyebrow">PACKAGE CODE SCANNER</div><h2>品番をスキャン</h2></div><button type="button" id="closeCodeOcr" class="icon-btn" aria-label="閉じる">✕</button></div>
-  <p class="small muted">品番全体を映してください。検出した品番が映像上に表示されます。正しければ、その表示をタップして確定できます。</p>
+  <p class="small muted">ハードを選ぶ必要はありません。品番を中央の細い横枠に合わせてください。Wii・ゲームキューブの形式を自動判別し、認識した品番をタップして確定できます。</p>
   <div class="ocr-camera-stage">
     <video id="ocrVideo" autoplay muted playsinline></video>
     <div class="ocr-guide-frame" aria-hidden="true"><span>品番をこの枠に</span></div>
