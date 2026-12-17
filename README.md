@@ -82,3 +82,13 @@ GitHub Pagesで公開されているHTTPSのURLを対応ブラウザで開いて
 - OCR model/runtime files are loaded from CDN on first use; internet access is required. PaddleOCR model initialization may take time and use substantial memory on mobile devices.
 - Added package-code pattern classification for Nintendo DS/3DS/Switch, Game Boy Advance, and selected PlayStation code families. These are recognition/classification patterns only; automatic title lookup is not implied unless a hardware-specific title source is configured.
 - Wii and GameCube retain their dedicated package-code parsing and title lookup paths.
+
+
+## v34 PlayStation / PlayStation 2 cover lookup
+
+- PlayStation (PS1) and PlayStation 2 are added as hardware presets with separate cover providers.
+- Accepts serials in the form `ABCD-12345` (also tolerates spaces or a missing hyphen when normalizing).
+- PS1 covers: `https://raw.githubusercontent.com/xlenore/psx-covers/main/covers/default/${serial}.jpg`
+- PS2 covers: `https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/${serial}.jpg`
+- Cover lookup probes the configured URL for each entered edition code and records the attempted URL in the lookup log.
+- PS1 and PS2 serial families overlap; the serial alone does not always prove which generation it belongs to. Keep the hardware selection explicit when the prefix is shared.
