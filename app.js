@@ -128,6 +128,7 @@ function defaultGameTdbCoverTemplate(provider) {
   if (provider === "gametdb-gc") return "https://art.gametdb.com/gc/cover/${region}/${gameId}.${extension}";
   if (provider === "psx-covers") return "https://raw.githubusercontent.com/xlenore/psx-covers/main/covers/default/${serial}.jpg";
   if (provider === "ps2-covers") return "https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/${serial}.jpg";
+  if (provider === "psp-covers") return "https://raw.githubusercontent.com/jamescook/psx-artwork/main/covers/${prefix}/${digits}/${serial}.jpg";
   return "";
 }
 function defaultTitleDataUrls(provider) {
@@ -146,7 +147,8 @@ function ensureGameTdbHardwareEntries() {
     { name: "Wii", aliases: ["Nintendo Wii"], coverProvider: "gametdb-wii" },
     { name: "GameCube", aliases: ["Nintendo GameCube", "GC", "ニンテンドーゲームキューブ"], coverProvider: "gametdb-gc" },
     { name: "PlayStation", aliases: ["PS", "PS1", "PSX", "初代PlayStation", "プレイステーション"], coverProvider: "psx-covers" },
-    { name: "PlayStation 2", aliases: ["PS2", "PS two", "プレイステーション2"], coverProvider: "ps2-covers" }
+    { name: "PlayStation 2", aliases: ["PS2", "PS two", "プレイステーション2"], coverProvider: "ps2-covers" },
+    { name: "PSP", aliases: ["PlayStation Portable", "PS Portable", "プレイステーション・ポータブル", "プレイステーションポータブル"], coverProvider: "psp-covers" }
   ];
   for (const preset of presets) {
     let item = resolveEntry(category, preset.name);
@@ -274,7 +276,7 @@ function renderEditionOptions(selectedValues = []) {
 }
 function isWiiPlatformName(platform) { return /^(wii|nintendo wii)$/i.test(String(platform || "").trim()); }
 function isGameCubePlatformName(platform) { return /game\s*cube|gamecube|ゲームキューブ/i.test(String(platform || "")); }
-function isSonyDiscPlatformName(platform) { return /^(playstation|playstation 2)$/i.test(String(platform || "").trim()); }
+function isSonyDiscPlatformName(platform) { return /^(playstation|playstation 2|psp|playstation portable)$/i.test(String(platform || "").trim()); }
 function wiiPackageRegionSuffix(region) {
   const value = String(region || "").normalize("NFKC").trim().toUpperCase();
   if (["JA", "JPN", "JP", "JAPAN", "日本"].includes(value)) return "JPN";
@@ -310,8 +312,9 @@ function renderCodeFields(existing = {}) {
     return;
   }
   if (gc) {
-    box.innerHTML = selected.map(ed => { const m = String(existing[ed] || "").match(/(?:DOL[-\s]?)?([A-Z0-9]{4})(?:[-\s](JPN|USA|EUR|AUS|KOR|PAL))?/i); const serial = m?.[1]?.toUpperCase() || ""; const region = (m?.[2] || $("region").value || "").toUpperCase(); return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><span class="code-fixed">DOL-</span><input data-gc-serial="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(serial)}" placeholder="GBIJ" aria-label="${escapeHtml(ed)}のGameCube 4文字コード"><span class="code-fixed">-</span><input data-code-edition="${escapeHtml(ed)}" type="hidden" value="${escapeHtml(serial ? `DOL-${serial}${region ? `-${region}` : ""}` : "")}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`; }).join("");
-    box.querySelectorAll("[data-gc-serial]").forEach(input => input.addEventListener("input", () => { const hidden = input.closest(".code-row").querySelector("[data-code-edition]"); const serial = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0,4); input.value = serial; hidden.value = serial ? `DOL-${serial}${$("region").value ? `-${$("region").value}` : ""}` : ""; }));
+    const suffix = wiiPackageRegionSuffix($("region").value);
+    box.innerHTML = selected.map(ed => { const m = String(existing[ed] || "").match(/(?:DOL[-\s]?)?([A-Z0-9]{4})(?:[-\s]?\(?([A-Z]{3})\)?)?/i); const serial = m?.[1]?.toUpperCase() || ""; return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><span class="code-fixed">DOL-</span><input data-gc-serial="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(serial)}" placeholder="GBIJ" aria-label="${escapeHtml(ed)}のGameCube 4文字コード"><span class="code-fixed" data-gc-region>(${suffix || "地域を選択"})</span><input data-code-edition="${escapeHtml(ed)}" type="hidden" value="${escapeHtml(serial ? `DOL-${serial}${suffix ? `(${suffix})` : ""}` : "")}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`; }).join("");
+    box.querySelectorAll("[data-gc-serial]").forEach(input => input.addEventListener("input", () => { const hidden = input.closest(".code-row").querySelector("[data-code-edition]"); const serial = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0,4); input.value = serial; const suffix = wiiPackageRegionSuffix($("region").value); hidden.value = serial ? `DOL-${serial}${suffix ? `(${suffix})` : ""}` : ""; }));
     return;
   }
   if (sonyDisc) {
@@ -348,7 +351,7 @@ $("region").addEventListener("change", () => {
   $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
   $("editionCodes").querySelectorAll("[data-wii-middle]").forEach(input => { old[input.dataset.wiiMiddle] = input.value; });
   if (isGameCubePlatformName($("platform").value)) {
-    $("editionCodes").querySelectorAll("[data-gc-serial]").forEach(input => { const serial=input.value.trim().toUpperCase(); const hidden=input.closest(".code-row").querySelector("[data-code-edition]"); hidden.value=serial ? `DOL-${serial}${$("region").value ? `-${$("region").value}` : ""}` : ""; });
+    $("editionCodes").querySelectorAll("[data-gc-serial]").forEach(input => { const serial=input.value.trim().toUpperCase(); const hidden=input.closest(".code-row").querySelector("[data-code-edition]"); const suffix=wiiPackageRegionSuffix($("region").value); hidden.value=serial ? `DOL-${serial}${suffix ? `(${suffix})` : ""}` : ""; const label=input.closest(".code-row").querySelector("[data-gc-region]"); if(label) label.textContent=`(${suffix || "地域を選択"})`; });
   } else if (isWiiPlatformName($("platform").value)) renderCodeFields(old);
 });
 let ocrTargetEdition = "";
@@ -414,8 +417,8 @@ function suggestCodeFromOcr(raw, platform = "") {
   }
   // GameCube retail/package code. Parenthesized three-letter group is retained as part of raw code,
   // but not confused with the four-character title serial.
-  const gc = text.match(/DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*(JPN|USA|EUR|AUS|KOR|PAL)/);
-  if (gc) return { code: `DOL-${gc[1]}-${gc[2]}`, platform: "GameCube", region: gc[2], serial: gc[1], confidenceType: "gc-pattern" };
+  const gc = text.match(/DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]?\(?\s*(JPN|USA|EUR|AUS|KOR|TWN|CHN|PAL)\s*\)?/);
+  if (gc) return { code: `DOL-${gc[1]}(${gc[2]})`, platform: "GameCube", region: gc[2], serial: gc[1], confidenceType: "gc-pattern" };
   const gcPartial = text.match(/DOL\s*[- ]\s*([A-Z0-9]{4})/);
   if (gcPartial) return { code: `DOL-${gcPartial[1]}`, platform: "GameCube", region: "", serial: gcPartial[1], confidenceType: "gc-pattern" };
   // Nintendo handheld/home consoles: pattern-based hardware classification only;
@@ -586,7 +589,7 @@ function applyRecognizedPackageCode(value, detectedPlatform = "") {
     if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
     if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
     const serial = normalized.match(/DOL[-\s]?([A-Z0-9]{4})/i)?.[1] || normalized.match(/^([A-Z0-9]{4})$/)?.[1] || "";
-    const region = normalized.match(/(JPN|USA|EUR|AUS|KOR|PAL)/i)?.[1] || $("region").value;
+    const region = normalized.match(/\(?\s*(JPN|USA|EUR|AUS|KOR|TWN|CHN|PAL)\s*\)?/i)?.[1] || $("region").value;
     if (region && [...$("region").options].some(option => option.value === region)) $("region").value = region;
     renderCodeFields();
     const input = [...$("editionCodes").querySelectorAll("[data-gc-serial]")].find(item => item.dataset.gcSerial === ocrTargetEdition);
@@ -975,7 +978,8 @@ function getCoverTemplateForPlatform(platform) {
   return entry?.coverUrlTemplate || defaultGameTdbCoverTemplate(entry?.coverProvider || "");
 }
 function makeCoverUrl(template, serial, title, platform, region, gameId = "", extension = "png") {
-  return template.replace(/\$\{serial\}/g, encodeURIComponent(serial)).replace(/\$\{title\}/g, encodeURIComponent(title)).replace(/\$\{platform\}/g, encodeURIComponent(platform)).replace(/\$\{region\}/g, encodeURIComponent(region || "")).replace(/\$\{gameId\}/g, encodeURIComponent(gameId)).replace(/\$\{extension\}/g, encodeURIComponent(extension));
+  const [serialPrefix = "", serialNumber = ""] = String(serial || "").split("-");
+  return template.replace(/\$\{prefix\}/g, encodeURIComponent(serialPrefix)).replace(/\$\{digits\}/g, encodeURIComponent(serialNumber.slice(0,3))).replace(/\$\{serial\}/g, encodeURIComponent(serial)).replace(/\$\{title\}/g, encodeURIComponent(title)).replace(/\$\{platform\}/g, encodeURIComponent(platform)).replace(/\$\{region\}/g, encodeURIComponent(region || "")).replace(/\$\{gameId\}/g, encodeURIComponent(gameId)).replace(/\$\{extension\}/g, encodeURIComponent(extension));
 }
 function probeImage(url) {
   return new Promise(resolve => { const image = new Image(); image.onload = () => resolve(true); image.onerror = () => resolve(false); image.src = url; });
@@ -1143,7 +1147,7 @@ $("lookupCodeCoverBtn").addEventListener("click", async () => {
   const template = getCoverTemplateForPlatform(platform);
   if (!title || !platform) { showToast("タイトルとハードを入力してください"); return; }
   const hardwareEntry = resolveEntry(getCategory("hardware"), platform);
-  if (/^(psx|ps2)-covers$/.test(hardwareEntry?.coverProvider || "")) {
+  if (/^(psx|ps2|psp)-covers$/.test(hardwareEntry?.coverProvider || "")) {
     const button = $("lookupCodeCoverBtn"); button.disabled = true; button.textContent = "品番照合中…";
     try {
       const result = await lookupSonySerialCover(platform, codes, template);
@@ -1324,7 +1328,7 @@ function showDictionaryEntryEditor(item = null) {
   $("dictEntryCoverProvider").dataset.previousProvider = isHardware ? (item?.coverProvider || "") : "";
   $("dictEntryTitleDataUrls").value = isHardware ? (item?.titleDataUrls || []).join("\n") : "";
   $("dictEntryCoverUrl").value = isHardware ? (item?.coverUrlTemplate || defaultGameTdbCoverTemplate(item?.coverProvider || "")) : "";
-  $("hardwareProviderHelp").textContent = isHardware ? (item?.coverProvider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : item?.coverProvider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : item?.coverProvider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。") : "";
+  $("hardwareProviderHelp").textContent = isHardware ? (item?.coverProvider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : item?.coverProvider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : item?.coverProvider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "psp-covers" ? "PSP：PS1/PSPの品番別アート集（jamescook/psx-artwork）から箱絵を取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。") : "";
   const isSeries = activeCategory?.id === "series";
   $("seriesParentField").hidden = !isSeries;
   if (isSeries) { const parents = activeCategory.entries.filter(entry => !entry.parentId && entry.id !== item?.id); $("dictEntryParent").innerHTML = `<option value="">なし（親シリーズ）</option>` + parents.map(entry => `<option value="${escapeHtml(entry.id)}" ${entry.id === item?.parentId ? "selected" : ""}>${escapeHtml(entry.name)}</option>`).join(""); }
@@ -1338,7 +1342,7 @@ $("dictEntryCoverProvider").addEventListener("change", () => {
   if (provider === "gametdb-gc" && previous === "gametdb-wii" && defaultTitleDataUrls(previous).join("\n") === $("dictEntryTitleDataUrls").value.trim()) $("dictEntryTitleDataUrls").value = "";
   if (provider === "gametdb-wii" && !$("dictEntryTitleDataUrls").value.trim()) $("dictEntryTitleDataUrls").value = defaultTitleDataUrls(provider).join("\n");
   $("dictEntryCoverProvider").dataset.previousProvider = provider;
-  $("hardwareProviderHelp").textContent = provider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : provider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : provider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。";
+  $("hardwareProviderHelp").textContent = provider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : provider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : provider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "psp-covers" ? "PSP：PS1/PSPの品番別アート集（jamescook/psx-artwork）から箱絵を取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。";
 });
 function hideDictionaryEntryEditor() { $("dictEntryEditor").hidden = true; $("dictEntryId").value = ""; $("dictEntryName").value = ""; $("dictEntryAliases").value = ""; $("dictEntryCoverUrl").value = ""; $("dictEntryCoverProvider").value = ""; $("dictEntryTitleDataUrls").value = ""; $("hardwareCoverUrlField").hidden = true; $("seriesParentField").hidden = true; $("dictEntryError").textContent = ""; }
 $("openDictionary").addEventListener("click", () => { renderDictionaryCategories(); $("dictionaryDialog").showModal(); });
