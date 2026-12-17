@@ -92,3 +92,10 @@ GitHub Pagesで公開されているHTTPSのURLを対応ブラウザで開いて
 - PS2 covers: `https://raw.githubusercontent.com/xlenore/ps2-covers/main/covers/default/${serial}.jpg`
 - Cover lookup probes the configured URL for each entered edition code and records the attempted URL in the lookup log.
 - PS1 and PS2 serial families overlap; the serial alone does not always prove which generation it belongs to. Keep the hardware selection explicit when the prefix is shared.
+
+
+### 品番入力（v35）
+
+- PlayStation / PlayStation 2：英字4文字と数字欄を分けて入力。数字欄は `00001~00003` のような範囲表記を保持します。箱絵照合時は範囲の先頭番号を候補に使います。
+- GameCube：`GS`等の前置き表記は保存対象にせず、`DOL-`固定＋4文字コード＋地域で管理します。
+- 地域は選択式（JPN / USA / EUR / AUS / KOR / TWN / CHN）です。

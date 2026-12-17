@@ -273,6 +273,8 @@ function renderEditionOptions(selectedValues = []) {
   $("editionOptions").innerHTML = entries.map(item => `<label class="chip"><input type="checkbox" value="${escapeHtml(item.name)}" ${selected.has(item.name) ? "checked" : ""}>${escapeHtml(item.name)}</label>`).join("");
 }
 function isWiiPlatformName(platform) { return /^(wii|nintendo wii)$/i.test(String(platform || "").trim()); }
+function isGameCubePlatformName(platform) { return /game\s*cube|gamecube|ゲームキューブ/i.test(String(platform || "")); }
+function isSonyDiscPlatformName(platform) { return /^(playstation|playstation 2)$/i.test(String(platform || "").trim()); }
 function wiiPackageRegionSuffix(region) {
   const value = String(region || "").normalize("NFKC").trim().toUpperCase();
   if (["JA", "JPN", "JP", "JAPAN", "日本"].includes(value)) return "JPN";
@@ -292,7 +294,7 @@ function getWiiPackageParts(value) {
 }
 function getWiiMiddleCode(value) { return getWiiPackageParts(value).middle; }
 function renderCodeFields(existing = {}) {
-  const selected = editionsSelected(); const box = $("editionCodes"); const wii = isWiiPlatformName($("platform").value);
+  const selected = editionsSelected(); const box = $("editionCodes"); const wii = isWiiPlatformName($("platform").value); const gc = isGameCubePlatformName($("platform").value); const sonyDisc = isSonyDiscPlatformName($("platform").value);
   $("wiiCodeHelp").hidden = !wii;
   if (!selected.length) { box.innerHTML = '<small class="muted">エディションを選択すると入力欄が表示されます。</small>'; return; }
   if (wii) {
@@ -305,6 +307,17 @@ function renderCodeFields(existing = {}) {
     }).join("");
     box.querySelectorAll("[data-wii-middle]").forEach(input => input.addEventListener("input", () => syncWiiCodeInput(input)));
     box.querySelectorAll("[data-wii-prefix]").forEach(input => input.addEventListener("input", () => { const middle = box.querySelector(`[data-wii-middle="${CSS.escape(input.dataset.wiiPrefix)}"]`); if (middle) syncWiiCodeInput(middle); }));
+    return;
+  }
+  if (gc) {
+    box.innerHTML = selected.map(ed => { const m = String(existing[ed] || "").match(/(?:DOL[-\s]?)?([A-Z0-9]{4})(?:[-\s](JPN|USA|EUR|AUS|KOR|PAL))?/i); const serial = m?.[1]?.toUpperCase() || ""; const region = (m?.[2] || $("region").value || "").toUpperCase(); return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><span class="code-fixed">DOL-</span><input data-gc-serial="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(serial)}" placeholder="GBIJ" aria-label="${escapeHtml(ed)}のGameCube 4文字コード"><span class="code-fixed">-</span><input data-code-edition="${escapeHtml(ed)}" type="hidden" value="${escapeHtml(serial ? `DOL-${serial}${region ? `-${region}` : ""}` : "")}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`; }).join("");
+    box.querySelectorAll("[data-gc-serial]").forEach(input => input.addEventListener("input", () => { const hidden = input.closest(".code-row").querySelector("[data-code-edition]"); const serial = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0,4); input.value = serial; hidden.value = serial ? `DOL-${serial}${$("region").value ? `-${$("region").value}` : ""}` : ""; }));
+    return;
+  }
+  if (sonyDisc) {
+    box.innerHTML = selected.map(ed => { const m = String(existing[ed] || "").toUpperCase().match(/([A-Z]{4})-?(\d{5}(?:~\d{1,5})?)/); return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><input data-sony-alpha="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z]{4}" value="${m?.[1] || ""}" placeholder="SLPS" aria-label="${escapeHtml(ed)}の英字4文字"><span class="code-fixed">-</span><input data-sony-number="${escapeHtml(ed)}" value="${m?.[2] || ""}" inputmode="numeric" placeholder="00001 または 00001~00003" aria-label="${escapeHtml(ed)}の数字・範囲"><input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${m ? `${m[1]}-${m[2]}` : ""}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`; }).join("");
+    const sync = row => { const a=row.querySelector("[data-sony-alpha]"); const n=row.querySelector("[data-sony-number]"); const h=row.querySelector("[data-code-edition]"); a.value=a.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,4); n.value=n.value.replace(/[^0-9~]/g,"").replace(/~+/g,"~").slice(0,11); h.value=a.value.length===4 && /^\d{5}(?:~\d{1,5})?$/.test(n.value) ? `${a.value}-${n.value}` : ""; };
+    box.querySelectorAll(".code-row").forEach(row => row.querySelectorAll("[data-sony-alpha],[data-sony-number]").forEach(input => input.addEventListener("input", () => sync(row))));
     return;
   }
   box.innerHTML = selected.map(ed => `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><input data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(existing[ed] || "")}" placeholder="品番（任意）"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`).join("");
@@ -330,11 +343,13 @@ $("platform").addEventListener("change", () => {
   $("editionCodes").querySelectorAll("[data-wii-middle]").forEach(input => old[input.dataset.wiiMiddle] = input.value);
   renderCodeFields(old);
 });
-$("region").addEventListener("input", () => {
-  if (!isWiiPlatformName($("platform").value)) return;
+$("region").addEventListener("change", () => {
   const old = {};
+  $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
   $("editionCodes").querySelectorAll("[data-wii-middle]").forEach(input => { old[input.dataset.wiiMiddle] = input.value; });
-  renderCodeFields(old);
+  if (isGameCubePlatformName($("platform").value)) {
+    $("editionCodes").querySelectorAll("[data-gc-serial]").forEach(input => { const serial=input.value.trim().toUpperCase(); const hidden=input.closest(".code-row").querySelector("[data-code-edition]"); hidden.value=serial ? `DOL-${serial}${$("region").value ? `-${$("region").value}` : ""}` : ""; });
+  } else if (isWiiPlatformName($("platform").value)) renderCodeFields(old);
 });
 let ocrTargetEdition = "";
 let tesseractLoadPromise = null;
@@ -399,10 +414,10 @@ function suggestCodeFromOcr(raw, platform = "") {
   }
   // GameCube retail/package code. Parenthesized three-letter group is retained as part of raw code,
   // but not confused with the four-character title serial.
-  const gc = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*(JPN|USA|EUR|AUS|KOR|PAL)/);
-  if (gc) return { code: gc[0].replace(/\s+/g, ""), platform: "GameCube", region: gc[3], serial: gc[2], confidenceType: "gc-pattern" };
-  const gcPartial = text.match(/GS\s*(?:\(([A-Z]{3})\))?\s*[- ]?\s*DOL\s*[- ]\s*([A-Z0-9]{4})/);
-  if (gcPartial) return { code: gcPartial[0].replace(/\s+/g, ""), platform: "GameCube", region: "", serial: gcPartial[2], confidenceType: "gc-pattern" };
+  const gc = text.match(/DOL\s*[- ]\s*([A-Z0-9]{4})\s*[- ]\s*(JPN|USA|EUR|AUS|KOR|PAL)/);
+  if (gc) return { code: `DOL-${gc[1]}-${gc[2]}`, platform: "GameCube", region: gc[2], serial: gc[1], confidenceType: "gc-pattern" };
+  const gcPartial = text.match(/DOL\s*[- ]\s*([A-Z0-9]{4})/);
+  if (gcPartial) return { code: `DOL-${gcPartial[1]}`, platform: "GameCube", region: "", serial: gcPartial[1], confidenceType: "gc-pattern" };
   // Nintendo handheld/home consoles: pattern-based hardware classification only;
   // database lookup remains a separate capability and is not implied by recognition.
   const nintendo = [
@@ -566,7 +581,18 @@ function applyRecognizedPackageCode(value, detectedPlatform = "") {
     $("platform").dispatchEvent(new Event("change", { bubbles: true }));
   }
   if (!normalized) { showToast("品番を認識できませんでした"); return; }
-  if (isWiiPlatformName($("platform").value)) {
+  if (isGameCubePlatformName($("platform").value)) {
+    const selectedEditions = editionsSelected();
+    if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
+    if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
+    const serial = normalized.match(/DOL[-\s]?([A-Z0-9]{4})/i)?.[1] || normalized.match(/^([A-Z0-9]{4})$/)?.[1] || "";
+    const region = normalized.match(/(JPN|USA|EUR|AUS|KOR|PAL)/i)?.[1] || $("region").value;
+    if (region && [...$("region").options].some(option => option.value === region)) $("region").value = region;
+    renderCodeFields();
+    const input = [...$("editionCodes").querySelectorAll("[data-gc-serial]")].find(item => item.dataset.gcSerial === ocrTargetEdition);
+    if (input) input.value = serial;
+    if (input) input.dispatchEvent(new Event("input", { bubbles: true }));
+  } else if (isWiiPlatformName($("platform").value)) {
     const selectedEditions = editionsSelected();
     if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
     if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
@@ -1027,7 +1053,7 @@ function getPackageGameCodePrefix(serial, platform = "") {
     const middle = getWiiMiddleCode(value);
     if (middle) return middle;
   }
-  const gc = value.match(/GS\s*(?:\([A-Z]{3}\))?\s*[- ]?\s*DOL[-\s]?([A-Z0-9]{4})/);
+  const gc = value.match(/DOL[-\s]?([A-Z0-9]{4})/);
   if (gc) return gc[1];
   return /^[A-Z0-9]{4}$/.test(value) ? value : "";
 }
@@ -1096,7 +1122,7 @@ async function lookupGameTdbCover(title, platform, region, codes) {
 async function lookupSonySerialCover(platform, codes, template) {
   const serials = unique(codes.map(value => {
     const compact = String(value || "").toUpperCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-").trim();
-    const match = compact.match(/([A-Z]{4})-?(\d{5})/);
+    const match = compact.match(/([A-Z]{4})-?(\d{5})(?:~\d{1,5})?/);
     return match ? `${match[1]}-${match[2]}` : "";
   }).filter(Boolean));
   if (!serials.length) throw new Error("4文字の英字＋5桁の数字（例：SLPS-00001）の品番を入力してください");
