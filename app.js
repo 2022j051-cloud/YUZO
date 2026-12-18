@@ -341,16 +341,22 @@ function renderCodeFields(existing = {}) {
   };
   box.innerHTML = selected.map(ed => {
     const parsed = parseTemplate(existing[ed] || "");
-    const controls = tokens.map(token => {
-      const value = parsed[token.key] || token.fallback || "";
-      const numeric = /number|digit|serial/i.test(token.key);
-      return `<label class="code-template-field"><span>${escapeHtml(token.key)}</span><input data-template-key="${escapeHtml(token.key)}" aria-label="${escapeHtml(ed)} ${escapeHtml(token.key)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(token.fallback || token.key)}" ${numeric ? 'inputmode="numeric"' : ''}></label>`;
+    const pieces = template.split(/(\$\{[a-zA-Z][a-zA-Z0-9_]*(?:\|[^}]*)?\})/g);
+    const controls = pieces.map(piece => {
+      const match = piece.match(/^\$\{([a-zA-Z][a-zA-Z0-9_]*)(?:\|([^}]*))?\}$/);
+      if (!match) return `<span class="code-template-fixed">${escapeHtml(piece)}</span>`;
+      const [, key, fallback = ""] = match;
+      if (key === "region") return `<span class="code-template-fixed" data-template-region>${escapeHtml(templateRegionValue() || "（地域未選択）")}</span>`;
+      const value = parsed[key] || fallback || "";
+      const numeric = /number|digit|serial/i.test(key);
+      return `<label class="code-template-field"><span>${escapeHtml(key)}</span><input data-template-key="${escapeHtml(key)}" aria-label="${escapeHtml(ed)} ${escapeHtml(key)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(fallback || key)}" ${numeric ? 'inputmode="numeric"' : ''}></label>`;
     }).join("");
     return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer">${controls}<input type="hidden" data-code-edition="${escapeHtml(ed)}" value=""></span></div>`;
   }).join("");
   const syncRow = row => {
-    let output = template.replace(/\$\{region\}/g, templateRegionValue());
-    let valid = true;
+    const regionValue = templateRegionValue();
+    let output = template.replace(/\$\{region\}/g, regionValue);
+    let valid = !template.includes("${region}") || Boolean(regionValue);
     row.querySelectorAll("[data-template-key]").forEach(input => {
       const key = input.dataset.templateKey;
       const value = input.value.trim().toUpperCase();
@@ -993,9 +999,10 @@ function getCoverTemplateForPlatform(platform) {
   const entry = resolveEntry(category, platform);
   return entry?.coverUrlTemplate || defaultGameTdbCoverTemplate(entry?.coverProvider || "");
 }
-function makeCoverUrl(template, serial, title, platform, region, gameId = "", extension = "png") {
+function makeCoverUrl(template, serial, title, platform, region, gameId = "", extension = "png", parts = {}) {
   const [serialPrefix = "", serialNumber = ""] = String(serial || "").split("-");
-  return template.replace(/\$\{prefix\}/g, encodeURIComponent(serialPrefix)).replace(/\$\{digits\}/g, encodeURIComponent(serialNumber.slice(0,3))).replace(/\$\{serial\}/g, encodeURIComponent(serial)).replace(/\$\{title\}/g, encodeURIComponent(title)).replace(/\$\{platform\}/g, encodeURIComponent(platform)).replace(/\$\{region\}/g, encodeURIComponent(region || "")).replace(/\$\{gameId\}/g, encodeURIComponent(gameId)).replace(/\$\{extension\}/g, encodeURIComponent(extension));
+  const values = { prefix: serialPrefix, digits: serialNumber.slice(0,3), serial, title, platform, region: region || "", gameId, extension, alpha: parts.alpha || serialPrefix, number: parts.number || serialNumber };
+  return template.replace(/\$\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (token, key) => Object.prototype.hasOwnProperty.call(values, key) ? encodeURIComponent(String(values[key] ?? "")) : token);
 }
 function probeImage(url) {
   return new Promise(resolve => { const image = new Image(); image.onload = () => resolve(true); image.onerror = () => resolve(false); image.src = url; });
@@ -1140,18 +1147,19 @@ async function lookupGameTdbCover(title, platform, region, codes) {
   throw new Error(`ゲームID ${id} は特定できましたが、対応するカバー画像が見つかりませんでした`);
 }
 async function lookupSonySerialCover(platform, codes, template) {
-  const serials = unique(codes.map(value => {
+  const serialParts = unique(codes.map(value => {
     const compact = String(value || "").toUpperCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-").trim();
     const match = compact.match(/([A-Z]{4})-?(\d{5})(?:~\d{1,5})?/);
-    return match ? `${match[1]}-${match[2]}` : "";
-  }).filter(Boolean));
-  if (!serials.length) throw new Error("4文字の英字＋5桁の数字（例：SLPS-00001）の品番を入力してください");
-  const lines = [`ハード: ${platform}`, `取得方式: ${getHardwareEntry(platform)?.coverProvider || ""}`, `品番候補: ${serials.join(", ")}`, `カバーURLテンプレート: ${template}`];
+    return match ? { alpha: match[1], number: match[2], serial: `${match[1]}-${match[2]}` } : null;
+  }).filter(Boolean).map(item => JSON.stringify(item))).map(value => JSON.parse(value));
+  if (!serialParts.length) throw new Error("4文字の英字＋5桁の数字（例：SLPS-00001）の品番を入力してください");
+  const serials = serialParts.map(item => item.serial);
+  const lines = [`ハード: ${platform}`, `品番候補: ${serials.join(", ")}`, `カバーURLテンプレート: ${template}`];
   setCoverLookupLog(lines);
-  for (const serial of serials) {
-    const url = makeCoverUrl(template, serial, $("title").value.trim(), platform, $("region").value.trim());
+  for (const parts of serialParts) {
+    const url = makeCoverUrl(template, parts.serial, $("title").value.trim(), platform, $("region").value.trim(), "", "jpg", parts);
     lines.push(`画像確認: ${url}`); setCoverLookupLog(lines);
-    if (await probeImage(url)) { lines.push(`結果: ${serial} のカバー画像を取得しました`); setCoverLookupLog(lines); return { url, serial }; }
+    if (await probeImage(url)) { lines.push(`結果: ${parts.serial} のカバー画像を取得しました`); setCoverLookupLog(lines); return { url, serial: parts.serial }; }
   }
   lines.push("結果: 登録品番に一致する画像がありませんでした。別地域版・別ディスク番号・未収録の可能性があります。"); setCoverLookupLog(lines);
   throw new Error("品番に対応するカバー画像が見つかりませんでした");
@@ -1187,15 +1195,20 @@ $("lookupCodeCoverBtn").addEventListener("click", async () => {
   if (!template) { showToast("このハードの辞書にジャケットURLテンプレートを設定してください"); return; }
   const hasSerial = /\$\{serial\}/.test(template);
   const hasTitle = /\$\{title\}/.test(template);
+  const hasAlphaNumber = /\$\{alpha\}/.test(template) && /\$\{number\}/.test(template);
   const attempts = [];
-  if (codes.length && hasSerial) codes.forEach(code => attempts.push({ serial: code, label: `品番「${code}」` }));
-  if (hasTitle) attempts.push({ serial: "", label: `タイトル「${title}」` });
+  if (codes.length && hasSerial) codes.forEach(code => attempts.push({ serial: code, parts: {}, label: `品番「${code}」` }));
+  if (codes.length && hasAlphaNumber) codes.forEach(code => {
+    const match = String(code).toUpperCase().match(/([A-Z]{4})-?(\d{5})(?:~\d{1,5})?/);
+    if (match) attempts.push({ serial: `${match[1]}-${match[2]}`, parts: { alpha: match[1], number: match[2] }, label: `品番「${code}」` });
+  });
+  if (hasTitle) attempts.push({ serial: "", parts: {}, label: `タイトル「${title}」` });
   if (!attempts.length) {
-    showToast(hasSerial ? "品番を入力するか、タイトルを使うURLテンプレートを設定してください" : "URLテンプレートに ${serial} または ${title} を設定してください");
+    showToast(hasAlphaNumber ? "4文字の英字と5桁の数字を入力してください" : hasSerial ? "品番を入力するか、タイトルを使うURLテンプレートを設定してください" : "URLテンプレートに ${serial}、${alpha}${number} または ${title} を設定してください");
     return;
   }
   for (const attempt of attempts) {
-    const url = makeCoverUrl(template, attempt.serial, title, platform, region);
+    const url = makeCoverUrl(template, attempt.serial, title, platform, region, "", "jpg", attempt.parts);
     if (await probeImage(url)) { applyCoverUrl(url); showToast(`${attempt.label}からジャケットを取得しました`); return; }
   }
   showToast("ジャケット画像が見つかりませんでした。画像は変更されていません");
@@ -1390,7 +1403,7 @@ $("saveDictionaryEntry").addEventListener("click", async () => {
   }
   const parentId = category.id === "series" ? $("dictEntryParent").value : (existing?.parentId || "");
   if (category.id === "series" && parentId && parentId === id) { $("dictEntryError").textContent = "自分自身を親シリーズにはできません。"; return; }
-  if (coverUrlTemplate && (!/^https?:\/\//i.test(coverUrlTemplate) || !/\$\{(serial|title|gameId)\}/.test(coverUrlTemplate))) { $("dictEntryError").textContent = "URLには http(s) と ${serial}（品番）、${title}（タイトル）、${gameId}（ゲームID）のいずれかを含めてください。"; return; }
+  if (coverUrlTemplate && (!/^https?:\/\//i.test(coverUrlTemplate) || !/\$\{(serial|title|gameId|alpha|number)\}/.test(coverUrlTemplate))) { $("dictEntryError").textContent = "URLには http(s) と ${serial}（品番）、${title}（タイトル）、${gameId}（ゲームID）のいずれかを含めてください。"; return; }
   const badTitleUrl = titleDataUrls.find(url => !/^https?:\/\//i.test(url));
   if (badTitleUrl) { $("dictEntryError").textContent = `タイトルデータURLは http:// または https:// から始めてください：${badTitleUrl}`; return; }
   if (existing) {
