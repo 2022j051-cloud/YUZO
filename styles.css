@@ -353,3 +353,17 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .ocr-guide-frame{left:2%;right:2%;height:0;border:0;border-top:1px dashed #65e6a0;box-shadow:none;background:transparent;pointer-events:none}
 .ocr-guide-frame::after{display:none}
 .ocr-guide-frame span{background:#102318;color:#b8f5d2}
+
+/* Hardware code dictionary editor */
+.dict-code-fields-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0 8px}
+.dict-code-field-list{display:grid;gap:10px}
+.dict-code-field{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px;border:1px solid var(--line,#ddd);border-radius:10px}
+.dict-code-field label{display:grid;gap:4px;font-size:.82rem}
+.dict-code-field input,.dict-code-field select{min-width:0;width:100%}
+.dict-code-field .dict-code-required{display:flex;align-items:center;gap:6px}
+.dict-code-field .dict-code-required input{width:auto}
+.dict-code-field [data-remove-code-field]{justify-self:start}
+.dict-code-options{grid-column:1/-1}
+@media(max-width:600px){.dict-code-field{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.generic-code-composer select[data-dict-field]{flex:1;min-width:0;width:auto}
+.generic-code-composer input[data-dict-field]{flex:1;min-width:0;width:auto}

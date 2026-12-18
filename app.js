@@ -99,8 +99,16 @@ function defaultCategories() {
     { id: "edition", name: "エディション", binding: "editions", multiple: true, required: false, builtIn: true, entries: [] }
   ];
 }
+function legacyCodeConfigForHardware(name) {
+  const n = String(name || "").trim();
+  if (/^(wii|nintendo wii)$/i.test(n)) return { template: "RVL-${prefix}-${code}(${region})", fields: [{ key: "prefix", label: "識別文字", type: "input", default: "P", maxLength: 1, pattern: "^[A-Z0-9]$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", required: true }, { key: "code", label: "4文字コード", type: "input", placeholder: "SMNJ", maxLength: 4, pattern: "^[A-Z0-9]{4}$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", required: true }] };
+  if (/game\s*cube|gamecube|ゲームキューブ/i.test(n)) return { template: "DOL-${code}(${region})", fields: [{ key: "code", label: "4文字コード", type: "input", placeholder: "GBIJ", maxLength: 4, pattern: "^[A-Z0-9]{4}$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", required: true }] };
+  if (/^(playstation|playstation 2|psp|playstation portable)$/i.test(n)) return { template: "${alpha}-${number}", fields: [{ key: "alpha", label: "英字4文字", type: "input", placeholder: "SLPS", maxLength: 4, pattern: "^[A-Z]{4}$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", required: true }, { key: "number", label: "数字・範囲", type: "input", placeholder: "00001 または 00001~00003", maxLength: 11, pattern: "^\\d{5}(?:~\\d{1,5})?$", allowed: "0123456789~", required: true }] };
+  return null;
+}
 function normalizeEntry(raw) {
-  return { id: String(raw?.id || makeId("entry")), name: String(raw?.name || "").trim(), aliases: unique((Array.isArray(raw?.aliases) ? raw.aliases : []).map(x => String(x).trim()).filter(Boolean)), coverUrlTemplate: String(raw?.coverUrlTemplate || "").trim(), coverProvider: String(raw?.coverProvider || ""), titleDataUrls: Array.isArray(raw?.titleDataUrls) ? raw.titleDataUrls.map(x => String(x).trim()).filter(Boolean) : [], codeConfig: raw?.codeConfig && typeof raw.codeConfig === "object" ? raw.codeConfig : null, parentId: String(raw?.parentId || "") };
+  const name = String(raw?.name || "").trim();
+  return { id: String(raw?.id || makeId("entry")), name, aliases: unique((Array.isArray(raw?.aliases) ? raw.aliases : []).map(x => String(x).trim()).filter(Boolean)), coverUrlTemplate: String(raw?.coverUrlTemplate || "").trim(), coverProvider: String(raw?.coverProvider || ""), titleDataUrls: Array.isArray(raw?.titleDataUrls) ? raw.titleDataUrls.map(x => String(x).trim()).filter(Boolean) : [], codeConfig: raw?.codeConfig && typeof raw.codeConfig === "object" ? raw.codeConfig : legacyCodeConfigForHardware(name), parentId: String(raw?.parentId || "") };
 }
 function normalizeDictionaries(raw) {
   const defaults = defaultCategories();
@@ -167,6 +175,7 @@ function ensureGameTdbHardwareEntries() {
         if (!Array.isArray(item.titleDataUrls) || !item.titleDataUrls.length) item.titleDataUrls = defaultTitleDataUrls(preset.coverProvider);
       }
     }
+    if (!item.codeConfig) item.codeConfig = legacyCodeConfigForHardware(item.name);
   }
 }
 function getCategory(id) { return dictionaries.categories.find(c => c.id === id); }
@@ -304,21 +313,26 @@ function renderCodeFields(existing = {}) {
     box.innerHTML = selected.map(ed => {
       const raw = String(existing[ed] || "");
       const values = {};
-      hardwareConfig.fields.forEach(field => { let value = field.default || ""; if (raw && field.extract) { try { const match = raw.match(new RegExp(field.extract, "i")); if (match) value = match[1] ?? match[0]; } catch (_) {} } values[field.key] = value; });
+      const extractParts = hardwareConfig.template.split(/(\$\{[^}]+\})/); let captureCount = 0;
+      const expression = "^" + extractParts.map(part => { const token = part.match(/^\$\{([^}]+)\}$/); if (token) { if (token[1] === "region") return ".*?"; captureCount++; return "(.+?)"; } return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("") + "$";
+      let parsed = null; if (raw) { try { parsed = raw.match(new RegExp(expression, "i")); } catch (_) {} }
+      let captureIndex = 1;
+      hardwareConfig.fields.forEach(field => { let value = field.default || ""; if (raw && field.extract) { try { const match = raw.match(new RegExp(field.extract, "i")); if (match) value = match[1] ?? match[0]; } catch (_) {} } else if (parsed && field.type !== "fixed") { value = parsed[captureIndex++] || value; } values[field.key] = value; });
       const fieldHtml = hardwareConfig.fields.map(field => {
         const val = values[field.key] || "";
         if (field.type === "fixed") return `<span class="code-fixed">${escapeHtml(field.value || "")}</span>`;
-        return `<label class="sr-only">${escapeHtml(field.label || field.key)}<input data-dict-field="${escapeHtml(field.key)}" data-dict-edition="${escapeHtml(ed)}" value="${escapeHtml(val)}" placeholder="${escapeHtml(field.placeholder || "")}" maxlength="${Number(field.maxLength) || 40}" ${field.pattern ? `pattern="${escapeHtml(field.pattern)}"` : ""}></label>`;
+        if (field.type === "select") return `<select data-dict-field="${escapeHtml(field.key)}" data-dict-edition="${escapeHtml(ed)}" aria-label="${escapeHtml(field.label || field.key)}">${(field.options || []).map(option => `<option value="${escapeHtml(option)}" ${val === option ? "selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select>`;
+        return `<input data-dict-field="${escapeHtml(field.key)}" data-dict-edition="${escapeHtml(ed)}" aria-label="${escapeHtml(field.label || field.key)}" value="${escapeHtml(val)}" placeholder="${escapeHtml(field.placeholder || "")}" maxlength="${Number(field.maxLength) || 40}" ${field.pattern ? `pattern="${escapeHtml(field.pattern)}"` : ""} ${field.inputMode ? `inputmode="${escapeHtml(field.inputMode)}"` : ""}>`;
       }).join("");
       const code = raw;
       return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer">${fieldHtml}<input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(code)}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`;
     }).join("");
     const syncRow = row => {
-      const vals = {}; row.querySelectorAll("[data-dict-field]").forEach(input => { const field = hardwareConfig.fields.find(f => f.key === input.dataset.dictField); let value = input.value; if (field?.allowed) value = [...value].filter(ch => [...field.allowed].includes(ch)).join(""); if (field?.uppercase !== false) value = value.toUpperCase(); if (field?.maxLength) value = value.slice(0, field.maxLength); input.value = value; vals[field.key] = value; });
+      const vals = {}; hardwareConfig.fields.filter(field => field.type === "fixed").forEach(field => { vals[field.key] = field.value || ""; }); row.querySelectorAll("[data-dict-field]").forEach(input => { const field = hardwareConfig.fields.find(f => f.key === input.dataset.dictField); let value = input.value; if (field?.allowed) value = [...value].filter(ch => [...field.allowed].includes(ch)).join(""); if (field?.uppercase !== false) value = value.toUpperCase(); if (field?.maxLength) value = value.slice(0, field.maxLength); input.value = value; vals[field.key] = value; });
       let output = hardwareConfig.template.replace(/\$\{region\}/g, wiiPackageRegionSuffix($("region").value));
       Object.entries(vals).forEach(([key,value]) => { output = output.replaceAll(`\$\{${key}\}`, value); });
       output = output.replace(/\$\{[^}]+\}/g, "");
-      const hidden = row.querySelector("[data-code-edition]"); hidden.value = hardwareConfig.fields.filter(f => f.required !== false).every(f => f.type === "fixed" || vals[f.key]) ? output : "";
+      const hidden = row.querySelector("[data-code-edition]"); const valid = hardwareConfig.fields.filter(f => f.required !== false).every(f => { if (f.type === "fixed") return true; const value = vals[f.key] || ""; if (!value) return false; if (f.pattern) { try { if (!(new RegExp(f.pattern)).test(value)) return false; } catch (_) { return false; } } return true; }); hidden.value = valid ? output : "";
     };
     box.querySelectorAll(".code-row").forEach(row => { row.querySelectorAll("[data-dict-field]").forEach(input => input.addEventListener("input", () => syncRow(row))); syncRow(row); });
     return;
@@ -1344,6 +1358,36 @@ function renderDictionaryEntries() {
     if (await persistDictionaries()) { renderDictionaryEntries(); updateDatalists(); render(); showToast("表示順を保存しました"); }
   }));
 }
+
+function renderCodeFieldEditor(fields = []) {
+  const host = $("dictCodeFieldList");
+  host.innerHTML = fields.map((field, index) => `<div class="dict-code-field" data-code-field-row="${index}">
+    <label>項目キー<input data-cf="key" value="${escapeHtml(field.key || "")}" placeholder="code"></label>
+    <label>表示名<input data-cf="label" value="${escapeHtml(field.label || "")}" placeholder="4文字コード"></label>
+    <label>種類<select data-cf="type"><option value="input" ${(!field.type || field.type === "input") ? "selected" : ""}>入力</option><option value="fixed" ${field.type === "fixed" ? "selected" : ""}>固定文字</option><option value="select" ${field.type === "select" ? "selected" : ""}>選択肢</option></select></label>
+    <label>初期値<input data-cf="default" value="${escapeHtml(field.default || "")}" placeholder="P"></label>
+    <label>固定文字<input data-cf="value" value="${escapeHtml(field.value || "")}" placeholder="DOL-"></label>
+    <label>入力例<input data-cf="placeholder" value="${escapeHtml(field.placeholder || "")}" placeholder="SMNJ"></label>
+    <label>最大文字数<input data-cf="maxLength" type="number" min="1" max="40" value="${Number(field.maxLength) || 40}"></label>
+    <label>許可文字<input data-cf="allowed" value="${escapeHtml(field.allowed || "")}" placeholder="英数字など"></label>
+    <label class="dict-code-required"><input data-cf="required" type="checkbox" ${field.required === false ? "" : "checked"}> 必須</label>
+    <button type="button" class="quiet" data-remove-code-field>削除</button>
+    ${field.type === "select" ? `<label class="dict-code-options">選択肢（| 区切り）<input data-cf="options" value="${escapeHtml((field.options || []).join("|"))}" placeholder="JPN|USA|EUR"></label>` : ""}
+  </div>`).join("");
+  host.querySelectorAll("[data-remove-code-field]").forEach(button => button.addEventListener("click", () => { button.closest("[data-code-field-row]").remove(); renumberCodeFieldRows(); }));
+  host.querySelectorAll('[data-cf="type"]').forEach(select => select.addEventListener("change", () => { const row = select.closest("[data-code-field-row]"); const fields = readCodeFieldEditor(); fields[Number(row.dataset.codeFieldRow)].type = select.value; renderCodeFieldEditor(fields); }));
+}
+function renumberCodeFieldRows() { $("dictCodeFieldList").querySelectorAll("[data-code-field-row]").forEach((row, i) => row.dataset.codeFieldRow = i); }
+function readCodeFieldEditor() {
+  return [...$("dictCodeFieldList").querySelectorAll("[data-code-field-row]")].map(row => {
+    const get = key => row.querySelector(`[data-cf="${key}"]`);
+    const field = { key: get("key").value.trim(), label: get("label").value.trim(), type: get("type").value, default: get("default").value, value: get("value").value, placeholder: get("placeholder").value, maxLength: Number(get("maxLength").value) || 40, allowed: get("allowed").value, required: get("required").checked };
+    const options = row.querySelector('[data-cf="options"]'); if (options) field.options = options.value.split("|").map(x => x.trim()).filter(Boolean);
+    return field;
+  }).filter(field => field.key);
+}
+$("addCodeField").addEventListener("click", () => { const fields = readCodeFieldEditor(); fields.push({ key: `field${fields.length + 1}`, label: "入力欄", type: "input", maxLength: 40, required: true }); renderCodeFieldEditor(fields); });
+
 function showDictionaryEntryEditor(item = null) {
   $("dictEntryEditor").hidden = false; $("dictEntryId").value = item?.id || ""; $("dictEditorHeading").textContent = item ? "辞書項目を編集" : "辞書項目を追加";
   $("dictEntryName").value = item?.name || ""; $("dictEntryAliases").value = (item?.aliases || []).join("、"); $("dictEntryError").textContent = "";
@@ -1354,7 +1398,8 @@ function showDictionaryEntryEditor(item = null) {
   $("dictEntryCoverProvider").dataset.previousProvider = isHardware ? (item?.coverProvider || "") : "";
   $("dictEntryTitleDataUrls").value = isHardware ? (item?.titleDataUrls || []).join("\n") : "";
   $("dictEntryCoverUrl").value = isHardware ? (item?.coverUrlTemplate || defaultGameTdbCoverTemplate(item?.coverProvider || "")) : "";
-  $("dictEntryCodeConfig").value = isHardware && item?.codeConfig ? JSON.stringify(item.codeConfig, null, 2) : "";
+  $("dictEntryCodeTemplate").value = isHardware ? (item?.codeConfig?.template || "") : "";
+  renderCodeFieldEditor(isHardware ? (item?.codeConfig?.fields || []) : []);
   $("hardwareProviderHelp").textContent = isHardware ? (item?.coverProvider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : item?.coverProvider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : item?.coverProvider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "psp-covers" ? "PSP：PS1/PSPの品番別アート集（jamescook/psx-artwork）から箱絵を取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。") : "";
   const isSeries = activeCategory?.id === "series";
   $("seriesParentField").hidden = !isSeries;
@@ -1371,7 +1416,7 @@ $("dictEntryCoverProvider").addEventListener("change", () => {
   $("dictEntryCoverProvider").dataset.previousProvider = provider;
   $("hardwareProviderHelp").textContent = provider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : provider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : provider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "psp-covers" ? "PSP：PS1/PSPの品番別アート集（jamescook/psx-artwork）から箱絵を取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。";
 });
-function hideDictionaryEntryEditor() { $("dictEntryEditor").hidden = true; $("dictEntryId").value = ""; $("dictEntryName").value = ""; $("dictEntryAliases").value = ""; $("dictEntryCoverUrl").value = ""; $("dictEntryCoverProvider").value = ""; $("dictEntryTitleDataUrls").value = ""; $("dictEntryCodeConfig").value = ""; $("hardwareCoverUrlField").hidden = true; $("seriesParentField").hidden = true; $("dictEntryError").textContent = ""; }
+function hideDictionaryEntryEditor() { $("dictEntryEditor").hidden = true; $("dictEntryId").value = ""; $("dictEntryName").value = ""; $("dictEntryAliases").value = ""; $("dictEntryCoverUrl").value = ""; $("dictEntryCoverProvider").value = ""; $("dictEntryTitleDataUrls").value = ""; $("dictEntryCodeTemplate").value = ""; renderCodeFieldEditor([]); $("hardwareCoverUrlField").hidden = true; $("seriesParentField").hidden = true; $("dictEntryError").textContent = ""; }
 $("openDictionary").addEventListener("click", () => { renderDictionaryCategories(); $("dictionaryDialog").showModal(); });
 $("closeDictionary").addEventListener("click", () => $("dictionaryDialog").close());
 $("closeDictionaryBottom").addEventListener("click", () => $("dictionaryDialog").close());
@@ -1390,8 +1435,15 @@ $("saveDictionaryEntry").addEventListener("click", async () => {
   const coverUrlTemplate = category.id === "hardware" ? $("dictEntryCoverUrl").value.trim() : (existing?.coverUrlTemplate || "");
   const coverProvider = category.id === "hardware" ? $("dictEntryCoverProvider").value : (existing?.coverProvider || "");
   const titleDataUrls = category.id === "hardware" ? unique($("dictEntryTitleDataUrls").value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)) : (existing?.titleDataUrls || []);
-  let codeConfig = existing?.codeConfig || null;
-  if (category.id === "hardware" && $("dictEntryCodeConfig").value.trim()) { try { codeConfig = JSON.parse($("dictEntryCodeConfig").value); if (!codeConfig || typeof codeConfig.template !== "string" || !Array.isArray(codeConfig.fields) || codeConfig.fields.some(f => !f.key || !["input","fixed"].includes(f.type || "input"))) throw new Error(); } catch (_) { $("dictEntryError").textContent = "型番入力設定JSONの形式が正しくありません。template と fields を確認してください。"; return; } }
+  let codeConfig = existing?.codeConfig || legacyCodeConfigForHardware(name) || null;
+  if (category.id === "hardware") {
+    const template = $("dictEntryCodeTemplate").value.trim(); const fields = readCodeFieldEditor();
+    if (template || fields.length) {
+      if (!template || !fields.length || fields.some(field => !field.key || !["input", "fixed", "select"].includes(field.type) || (field.type === "select" && !field.options?.length))) { $("dictEntryError").textContent = "テンプレートと入力欄を確認してください。選択肢には1つ以上の候補が必要です。"; return; }
+      const keys = fields.map(field => field.key); if (new Set(keys).size !== keys.length) { $("dictEntryError").textContent = "入力欄の項目キーが重複しています。"; return; }
+      codeConfig = { template, fields };
+    } else codeConfig = null;
+  }
   const parentId = category.id === "series" ? $("dictEntryParent").value : (existing?.parentId || "");
   if (category.id === "series" && parentId && parentId === id) { $("dictEntryError").textContent = "自分自身を親シリーズにはできません。"; return; }
   if (coverUrlTemplate && (!/^https?:\/\//i.test(coverUrlTemplate) || !/\$\{(serial|title|gameId)\}/.test(coverUrlTemplate))) { $("dictEntryError").textContent = "URLには http(s) と ${serial}（品番）、${title}（タイトル）、${gameId}（ゲームID）のいずれかを含めてください。"; return; }
@@ -1510,7 +1562,7 @@ $("exportDictionaryCsv").addEventListener("click", () => {
     category.entries.forEach(item => { const parent = category.id === "series" ? category.entries.find(entry => entry.id === item.parentId) : null; rows.push([category.name, category.id, item.id, item.name, item.aliases.join("|"), item.coverUrlTemplate || "", item.coverProvider || "", (item.titleDataUrls || []).join("|"), item.codeConfig ? JSON.stringify(item.codeConfig) : "", parent?.name || ""]); });
   });
   const filename = askExportFilename("yuuzo-dictionaries", ".csv"); if (!filename) return;
-  download(filename, csvText(rows), "text/csv;charset=utf-8"); $("dataMessage").textContent = `辞書CSVを書き出しました（${filename}）。カテゴリ名・正式名称・別名を編集して再読み込みできます。`;
+  download(filename, csvText(rows), "text/csv;charset=utf-8"); $("dataMessage").textContent = `辞書CSVを書き出しました（${filename}）。ハードの型番入力設定・カバーURL・タイトルデータURLも含みます。`;
 });
 function parseCsv(text) {
   text = text.replace(/^\ufeff/, ""); const rows = []; let row = [], cell = "", quoted = false;
@@ -1563,13 +1615,13 @@ $("importDictionaryCsv").addEventListener("change", async event => {
         const proposed = unique([...existing.aliases, ...aliases]); const collision = checkCollision(category, existing.name, proposed, existing.id);
         if (collision) { skipped++; continue; }
         existing.aliases = proposed;
-        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0 && row[idx("coverUrlTemplate")]) existing.coverUrlTemplate = row[idx("coverUrlTemplate")].trim(); if (idx("coverProvider") >= 0) existing.coverProvider = row[idx("coverProvider")] || existing.coverProvider || ""; if (idx("titleDataUrls") >= 0) existing.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { existing.codeConfig = JSON.parse(row[idx("codeConfig")]); } catch (_) {} } }
+        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0 && row[idx("coverUrlTemplate")]) existing.coverUrlTemplate = row[idx("coverUrlTemplate")].trim(); if (idx("coverProvider") >= 0) existing.coverProvider = row[idx("coverProvider")] || existing.coverProvider || ""; if (idx("titleDataUrls") >= 0) existing.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { existing.codeConfig = JSON.parse(row[idx("codeConfig")]); } catch (_) {} } if (!existing.codeConfig) existing.codeConfig = legacyCodeConfigForHardware(existing.name); }
         merged++;
       } else {
         const collision = checkCollision(category, name, aliases);
         if (collision) { skipped++; continue; }
         const addedEntry = addEntry(category, name, aliases);
-        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0) addedEntry.coverUrlTemplate = (row[idx("coverUrlTemplate")] || "").trim(); if (idx("coverProvider") >= 0) addedEntry.coverProvider = row[idx("coverProvider")] || ""; if (idx("titleDataUrls") >= 0) addedEntry.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { addedEntry.codeConfig = JSON.parse(row[idx("codeConfig")]); } catch (_) {} } }
+        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0) addedEntry.coverUrlTemplate = (row[idx("coverUrlTemplate")] || "").trim(); if (idx("coverProvider") >= 0) addedEntry.coverProvider = row[idx("coverProvider")] || ""; if (idx("titleDataUrls") >= 0) addedEntry.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { addedEntry.codeConfig = JSON.parse(row[idx("codeConfig")]); } catch (_) {} } if (!addedEntry.codeConfig) addedEntry.codeConfig = legacyCodeConfigForHardware(addedEntry.name); }
         added++;
       }
     }

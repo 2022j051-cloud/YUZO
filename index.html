@@ -161,9 +161,12 @@
       <p id="hardwareProviderHelp" class="small muted" hidden></p>
       <label for="dictEntryTitleDataUrls">タイトルデータURL（1行に1つ）</label>
       <textarea id="dictEntryTitleDataUrls" rows="4" placeholder="https://example.org/game-titles.txt"></textarea>
-      <label for="dictEntryCodeConfig">型番入力設定（JSON）</label>
-      <textarea id="dictEntryCodeConfig" rows="7" placeholder='{"template":"RVL-${prefix}-${code}(${region})","fields":[{"key":"prefix","label":"識別文字","default":"P","maxLength":1},{"key":"code","label":"4文字コード","maxLength":4}] }'></textarea>
-      <p class="small muted">入力欄・初期値・固定文字・組み立てテンプレートを設定します。テンプレート内の ${region} は登録画面で選択した地域に置き換わります。括弧などはテンプレートにそのまま記述できます。</p>
+      <label for="dictEntryCodeTemplate">型番の組み立てテンプレート</label>
+      <input id="dictEntryCodeTemplate" placeholder="例：RVL-${prefix}-${code}(${region})">
+      <p class="small muted">入力欄のキーを ${key} で指定します。${region} はゲーム登録時の地域を使います。括弧やハイフンは文字として直接入力できます。</p>
+      <div class="dict-code-fields-head"><strong>入力欄の設定</strong><button type="button" id="addCodeField" class="quiet">＋ 入力欄を追加</button></div>
+      <div id="dictCodeFieldList" class="dict-code-field-list"></div>
+      <p class="small muted">各欄は「入力」「固定文字」「選択肢」から選べます。初期値は入力欄に表示され、利用者が変更できます。</p>
       <p class="small muted">Wii・GameCubeではタイトルデータURLを使用します。PS1・PS2ではシリアル番号から箱絵URLを直接組み立てるため、タイトルデータURLは不要です。</p>
       <label for="dictEntryCoverUrl">カバー画像URLテンプレート</label>
       <input id="dictEntryCoverUrl" type="url" placeholder="https://.../${region}/${gameId}.${extension}">
