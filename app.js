@@ -99,16 +99,22 @@ function defaultCategories() {
     { id: "edition", name: "エディション", binding: "editions", multiple: true, required: false, builtIn: true, entries: [] }
   ];
 }
-function legacyCodeConfigForHardware(name) {
-  const n = String(name || "").trim();
-  if (/^(wii|nintendo wii)$/i.test(n)) return { template: "RVL-${prefix}-${code}(${region})", fields: [{ key: "prefix", label: "識別文字", type: "input", default: "P", maxLength: 1, pattern: "^[A-Z0-9]$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", required: true }, { key: "code", label: "4文字コード", type: "input", placeholder: "SMNJ", maxLength: 4, pattern: "^[A-Z0-9]{4}$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", required: true }] };
-  if (/game\s*cube|gamecube|ゲームキューブ/i.test(n)) return { template: "DOL-${code}(${region})", fields: [{ key: "code", label: "4文字コード", type: "input", placeholder: "GBIJ", maxLength: 4, pattern: "^[A-Z0-9]{4}$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", required: true }] };
-  if (/^(playstation|playstation 2|psp|playstation portable)$/i.test(n)) return { template: "${alpha}-${number}", fields: [{ key: "alpha", label: "英字4文字", type: "input", placeholder: "SLPS", maxLength: 4, pattern: "^[A-Z]{4}$", allowed: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", required: true }, { key: "number", label: "数字・範囲", type: "input", placeholder: "00001 または 00001~00003", maxLength: 11, pattern: "^\\d{5}(?:~\\d{1,5})?$", allowed: "0123456789~", required: true }] };
-  return null;
+function normalizeCodeConfig(raw) {
+  if (!raw || typeof raw !== "object" || typeof raw.template !== "string") return null;
+  let template = raw.template;
+  // Migrate old field-editor defaults into template tokens; runtime rendering uses only the template.
+  if (Array.isArray(raw.fields)) {
+    for (const field of raw.fields) {
+      if (field?.key && field.default) {
+        template = template.replaceAll("${" + field.key + "}", "${" + field.key + "|" + String(field.default).replace(/[}]/g, "") + "}");
+      }
+    }
+  }
+  return { template };
 }
 function normalizeEntry(raw) {
   const name = String(raw?.name || "").trim();
-  return { id: String(raw?.id || makeId("entry")), name, aliases: unique((Array.isArray(raw?.aliases) ? raw.aliases : []).map(x => String(x).trim()).filter(Boolean)), coverUrlTemplate: String(raw?.coverUrlTemplate || "").trim(), coverProvider: String(raw?.coverProvider || ""), titleDataUrls: Array.isArray(raw?.titleDataUrls) ? raw.titleDataUrls.map(x => String(x).trim()).filter(Boolean) : [], codeConfig: raw?.codeConfig && typeof raw.codeConfig === "object" ? raw.codeConfig : legacyCodeConfigForHardware(name), parentId: String(raw?.parentId || "") };
+  return { id: String(raw?.id || makeId("entry")), name, aliases: unique((Array.isArray(raw?.aliases) ? raw.aliases : []).map(x => String(x).trim()).filter(Boolean)), coverUrlTemplate: String(raw?.coverUrlTemplate || "").trim(), coverProvider: String(raw?.coverProvider || ""), titleDataUrls: Array.isArray(raw?.titleDataUrls) ? raw.titleDataUrls.map(x => String(x).trim()).filter(Boolean) : [], codeConfig: normalizeCodeConfig(raw?.codeConfig), parentId: String(raw?.parentId || "") };
 }
 function normalizeDictionaries(raw) {
   const defaults = defaultCategories();
@@ -175,7 +181,6 @@ function ensureGameTdbHardwareEntries() {
         if (!Array.isArray(item.titleDataUrls) || !item.titleDataUrls.length) item.titleDataUrls = defaultTitleDataUrls(preset.coverProvider);
       }
     }
-    if (!item.codeConfig) item.codeConfig = legacyCodeConfigForHardware(item.name);
   }
 }
 function getCategory(id) { return dictionaries.categories.find(c => c.id === id); }
@@ -284,8 +289,7 @@ function renderEditionOptions(selectedValues = []) {
   $("editionOptions").innerHTML = entries.map(item => `<label class="chip"><input type="checkbox" value="${escapeHtml(item.name)}" ${selected.has(item.name) ? "checked" : ""}>${escapeHtml(item.name)}</label>`).join("");
 }
 function isWiiPlatformName(platform) { return /^(wii|nintendo wii)$/i.test(String(platform || "").trim()); }
-function isGameCubePlatformName(platform) { return /game\s*cube|gamecube|ゲームキューブ/i.test(String(platform || "")); }
-function isSonyDiscPlatformName(platform) { return /^(playstation|playstation 2|psp|playstation portable)$/i.test(String(platform || "").trim()); }
+function getWiiMiddleCode(value) { return String(value || "").toUpperCase().match(/RVL[-\s]?[A-Z0-9][-\s]?([A-Z0-9]{4})/)?.[1] || ""; }
 function wiiPackageRegionSuffix(region) {
   const value = String(region || "").normalize("NFKC").trim().toUpperCase();
   if (["JA", "JPN", "JP", "JAPAN", "日本"].includes(value)) return "JPN";
@@ -296,85 +300,73 @@ function wiiPackageRegionSuffix(region) {
   if (/^[A-Z]{3}$/.test(value)) return value;
   return "";
 }
-function getWiiPackageParts(value) {
-  const text = String(value || "").normalize("NFKC").trim().toUpperCase();
-  const m = text.match(/RVL\s*[- ]?\s*([A-Z0-9])\s*[- ]?\s*([A-Z0-9]{4})(?:\s*[([]\s*([A-Z]{3}|JAP|PAL|NTSC-U)\s*[)\]])?/);
-  if (m) return { prefix: m[1], middle: m[2], region: ({ JAP: "JPN", PAL: "EUR", "NTSC-U": "USA" })[m[3]] || m[3] || "" };
-  if (/^[A-Z0-9]{4}$/.test(text)) return { prefix: "P", middle: text, region: "" };
-  return { prefix: "P", middle: "", region: "" };
+function templateTokens(template) {
+  const tokens = [];
+  String(template || "").replace(/\$\{([a-zA-Z][a-zA-Z0-9_]*)(?:\|([^}]*))?\}/g, (_, key, fallback = "") => {
+    if (key !== "region" && !tokens.some(token => token.key === key)) tokens.push({ key, fallback });
+    return _;
+  });
+  return tokens;
 }
-function getWiiMiddleCode(value) { return getWiiPackageParts(value).middle; }
+function templateRegionValue() { return wiiPackageRegionSuffix($("region").value) || String($("region").value || "").trim(); }
 function renderCodeFields(existing = {}) {
-  const selected = editionsSelected(); const box = $("editionCodes"); const wii = isWiiPlatformName($("platform").value); const gc = isGameCubePlatformName($("platform").value); const sonyDisc = isSonyDiscPlatformName($("platform").value);
-  const hardwareConfig = getHardwareEntry($("platform").value)?.codeConfig;
-  if (hardwareConfig && Array.isArray(hardwareConfig.fields) && typeof hardwareConfig.template === "string") {
-    $("wiiCodeHelp").hidden = true;
-    if (!selected.length) { box.innerHTML = '<small class="muted">エディションを選択すると入力欄が表示されます。</small>'; return; }
-    box.innerHTML = selected.map(ed => {
-      const raw = String(existing[ed] || "");
-      const values = {};
-      const extractParts = hardwareConfig.template.split(/(\$\{[^}]+\})/); let captureCount = 0;
-      const expression = "^" + extractParts.map(part => { const token = part.match(/^\$\{([^}]+)\}$/); if (token) { if (token[1] === "region") return ".*?"; captureCount++; return "(.+?)"; } return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }).join("") + "$";
-      let parsed = null; if (raw) { try { parsed = raw.match(new RegExp(expression, "i")); } catch (_) {} }
-      let captureIndex = 1;
-      hardwareConfig.fields.forEach(field => { let value = field.default || ""; if (raw && field.extract) { try { const match = raw.match(new RegExp(field.extract, "i")); if (match) value = match[1] ?? match[0]; } catch (_) {} } else if (parsed && field.type !== "fixed") { value = parsed[captureIndex++] || value; } values[field.key] = value; });
-      const fieldHtml = hardwareConfig.fields.map(field => {
-        const val = values[field.key] || "";
-        if (field.type === "fixed") return `<span class="code-fixed">${escapeHtml(field.value || "")}</span>`;
-        if (field.type === "select") return `<select data-dict-field="${escapeHtml(field.key)}" data-dict-edition="${escapeHtml(ed)}" aria-label="${escapeHtml(field.label || field.key)}">${(field.options || []).map(option => `<option value="${escapeHtml(option)}" ${val === option ? "selected" : ""}>${escapeHtml(option)}</option>`).join("")}</select>`;
-        return `<input data-dict-field="${escapeHtml(field.key)}" data-dict-edition="${escapeHtml(ed)}" aria-label="${escapeHtml(field.label || field.key)}" value="${escapeHtml(val)}" placeholder="${escapeHtml(field.placeholder || "")}" maxlength="${Number(field.maxLength) || 40}" ${field.pattern ? `pattern="${escapeHtml(field.pattern)}"` : ""} ${field.inputMode ? `inputmode="${escapeHtml(field.inputMode)}"` : ""}>`;
-      }).join("");
-      const code = raw;
-      return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer">${fieldHtml}<input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(code)}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`;
+  const selected = editionsSelected();
+  const box = $("editionCodes");
+  const template = getHardwareEntry($("platform").value)?.codeConfig?.template || "";
+  if (!template || !selected.length) {
+    box.innerHTML = '<small class="muted">ハード辞書の「型番の組み立てテンプレート」を設定し、エディションを選択すると入力欄が表示されます。</small>';
+    return;
+  }
+  const tokens = templateTokens(template);
+  if (!tokens.length) {
+    box.innerHTML = '<small class="muted">テンプレートに ${変数名} を指定すると、その部分が入力欄になります。</small>';
+    return;
+  }
+  const parseTemplate = raw => {
+    if (!raw) return {};
+    const pieces = template.split(/(\$\{[a-zA-Z][a-zA-Z0-9_]*(?:\|[^}]*)?\})/g);
+    let pattern = "^", groupKeys = [];
+    for (const piece of pieces) {
+      const m = piece.match(/^\$\{([a-zA-Z][a-zA-Z0-9_]*)(?:\|([^}]*))?\}$/);
+      if (m) {
+        if (m[1] === "region") pattern += ".*?";
+        else { pattern += "(.*?)"; groupKeys.push(m[1]); }
+      } else pattern += piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    try {
+      const match = String(raw).match(new RegExp(pattern + "$", "i"));
+      if (!match) return {};
+      const values = {}; groupKeys.forEach((key, index) => values[key] = match[index + 1] || ""); return values;
+    } catch (_) { return {}; }
+  };
+  box.innerHTML = selected.map(ed => {
+    const parsed = parseTemplate(existing[ed] || "");
+    const controls = tokens.map(token => {
+      const value = parsed[token.key] || token.fallback || "";
+      const numeric = /number|digit|serial/i.test(token.key);
+      return `<label class="code-template-field"><span>${escapeHtml(token.key)}</span><input data-template-key="${escapeHtml(token.key)}" aria-label="${escapeHtml(ed)} ${escapeHtml(token.key)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(token.fallback || token.key)}" ${numeric ? 'inputmode="numeric"' : ''}></label>`;
     }).join("");
-    const syncRow = row => {
-      const vals = {}; hardwareConfig.fields.filter(field => field.type === "fixed").forEach(field => { vals[field.key] = field.value || ""; }); row.querySelectorAll("[data-dict-field]").forEach(input => { const field = hardwareConfig.fields.find(f => f.key === input.dataset.dictField); let value = input.value; if (field?.allowed) value = [...value].filter(ch => [...field.allowed].includes(ch)).join(""); if (field?.uppercase !== false) value = value.toUpperCase(); if (field?.maxLength) value = value.slice(0, field.maxLength); input.value = value; vals[field.key] = value; });
-      let output = hardwareConfig.template.replace(/\$\{region\}/g, wiiPackageRegionSuffix($("region").value));
-      Object.entries(vals).forEach(([key,value]) => { output = output.replaceAll(`\$\{${key}\}`, value); });
-      output = output.replace(/\$\{[^}]+\}/g, "");
-      const hidden = row.querySelector("[data-code-edition]"); const valid = hardwareConfig.fields.filter(f => f.required !== false).every(f => { if (f.type === "fixed") return true; const value = vals[f.key] || ""; if (!value) return false; if (f.pattern) { try { if (!(new RegExp(f.pattern)).test(value)) return false; } catch (_) { return false; } } return true; }); hidden.value = valid ? output : "";
-    };
-    box.querySelectorAll(".code-row").forEach(row => { row.querySelectorAll("[data-dict-field]").forEach(input => input.addEventListener("input", () => syncRow(row))); syncRow(row); });
-    return;
-  }
-  $("wiiCodeHelp").hidden = !wii;
-  if (!selected.length) { box.innerHTML = '<small class="muted">エディションを選択すると入力欄が表示されます。</small>'; return; }
-  if (wii) {
-    const suffix = wiiPackageRegionSuffix($("region").value);
-    box.innerHTML = selected.map(ed => {
-      const parts = getWiiPackageParts(existing[ed]);
-      const middle = parts.middle, prefix = parts.prefix || "P";
-      const full = middle ? `RVL-${prefix}-${middle}${suffix ? `(${suffix})` : ""}` : "";
-      return `<div class="code-row wii-code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="wii-code-composer"><span class="code-fixed">RVL-</span><input data-wii-prefix="${escapeHtml(ed)}" maxlength="1" pattern="[A-Za-z0-9]" value="${escapeHtml(prefix)}" aria-label="${escapeHtml(ed)}の品番識別文字"><span class="code-fixed">-</span><input data-wii-middle="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(middle)}" placeholder="SMNJ" aria-label="${escapeHtml(ed)}の品番中央4文字"><span class="code-fixed" data-wii-suffix>${suffix ? `(${suffix})` : "（地域を選択）"}</span><input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(full)}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`;
-    }).join("");
-    box.querySelectorAll("[data-wii-middle]").forEach(input => input.addEventListener("input", () => syncWiiCodeInput(input)));
-    box.querySelectorAll("[data-wii-prefix]").forEach(input => input.addEventListener("input", () => { const middle = box.querySelector(`[data-wii-middle="${CSS.escape(input.dataset.wiiPrefix)}"]`); if (middle) syncWiiCodeInput(middle); }));
-    return;
-  }
-  if (gc) {
-    const suffix = wiiPackageRegionSuffix($("region").value);
-    box.innerHTML = selected.map(ed => { const m = String(existing[ed] || "").match(/(?:DOL[-\s]?)?([A-Z0-9]{4})(?:[-\s]?\(?([A-Z]{3})\)?)?/i); const serial = m?.[1]?.toUpperCase() || ""; return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><span class="code-fixed">DOL-</span><input data-gc-serial="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z0-9]{4}" value="${escapeHtml(serial)}" placeholder="GBIJ" aria-label="${escapeHtml(ed)}のGameCube 4文字コード"><span class="code-fixed" data-gc-region>(${suffix || "地域を選択"})</span><input data-code-edition="${escapeHtml(ed)}" type="hidden" value="${escapeHtml(serial ? `DOL-${serial}${suffix ? `(${suffix})` : ""}` : "")}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`; }).join("");
-    box.querySelectorAll("[data-gc-serial]").forEach(input => input.addEventListener("input", () => { const hidden = input.closest(".code-row").querySelector("[data-code-edition]"); const serial = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0,4); input.value = serial; const suffix = wiiPackageRegionSuffix($("region").value); hidden.value = serial ? `DOL-${serial}${suffix ? `(${suffix})` : ""}` : ""; }));
-    return;
-  }
-  if (sonyDisc) {
-    box.innerHTML = selected.map(ed => { const m = String(existing[ed] || "").toUpperCase().match(/([A-Z]{4})-?(\d{5}(?:~\d{1,5})?)/); return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><input data-sony-alpha="${escapeHtml(ed)}" maxlength="4" pattern="[A-Za-z]{4}" value="${m?.[1] || ""}" placeholder="SLPS" aria-label="${escapeHtml(ed)}の英字4文字"><span class="code-fixed">-</span><input data-sony-number="${escapeHtml(ed)}" value="${m?.[2] || ""}" inputmode="numeric" placeholder="00001 または 00001~00003" aria-label="${escapeHtml(ed)}の数字・範囲"><input type="hidden" data-code-edition="${escapeHtml(ed)}" value="${m ? `${m[1]}-${m[2]}` : ""}"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`; }).join("");
-    const sync = row => { const a=row.querySelector("[data-sony-alpha]"); const n=row.querySelector("[data-sony-number]"); const h=row.querySelector("[data-code-edition]"); a.value=a.value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,4); n.value=n.value.replace(/[^0-9~]/g,"").replace(/~+/g,"~").slice(0,11); h.value=a.value.length===4 && /^\d{5}(?:~\d{1,5})?$/.test(n.value) ? `${a.value}-${n.value}` : ""; };
-    box.querySelectorAll(".code-row").forEach(row => row.querySelectorAll("[data-sony-alpha],[data-sony-number]").forEach(input => input.addEventListener("input", () => sync(row))));
-    return;
-  }
-  box.innerHTML = selected.map(ed => `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer"><input data-code-edition="${escapeHtml(ed)}" value="${escapeHtml(existing[ed] || "")}" placeholder="品番（任意）"><button type="button" class="secondary code-ocr-button" data-ocr-edition="${escapeHtml(ed)}">カメラ/OCR</button></span></div>`).join("");
-}
-function syncWiiCodeInput(input) {
-  const row = input.closest(".wii-code-composer"); if (!row) return;
-  const middle = input.value.trim().toUpperCase().slice(0, 4); input.value = middle;
-  const suffix = wiiPackageRegionSuffix($("region").value);
-  const hidden = row.querySelector("[data-code-edition]");
-  const prefixInput = row.querySelector("[data-wii-prefix]");
-  if (prefixInput) prefixInput.value = prefixInput.value.toUpperCase().slice(0, 1);
-  hidden.value = middle ? `RVL-${prefixInput?.value || "P"}-${middle}${suffix ? `(${suffix})` : ""}` : "";
-  const suffixLabel = row.querySelector("[data-wii-suffix]");
-  suffixLabel.textContent = suffix ? `(${suffix})` : "（地域を選択）";
+    return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer">${controls}<input type="hidden" data-code-edition="${escapeHtml(ed)}" value=""></span></div>`;
+  }).join("");
+  const syncRow = row => {
+    let output = template.replace(/\$\{region\}/g, templateRegionValue());
+    let valid = true;
+    row.querySelectorAll("[data-template-key]").forEach(input => {
+      const key = input.dataset.templateKey;
+      const value = input.value.trim().toUpperCase();
+      input.value = value;
+      if (!value) valid = false;
+      const tokenPattern = new RegExp(`\\$\\{${key}(?:\\|[^}]*)?\\}`, "g");
+      output = output.replace(tokenPattern, value);
+    });
+    output = output.replace(/\$\{[^}]+\}/g, "");
+    const hidden = row.querySelector("[data-code-edition]");
+    hidden.value = valid ? output : "";
+  };
+  box.querySelectorAll(".code-row").forEach(row => {
+    row.querySelectorAll("[data-template-key]").forEach(input => input.addEventListener("input", () => syncRow(row)));
+    syncRow(row);
+  });
 }
 $("editionOptions").addEventListener("change", () => {
   const old = {}; $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
@@ -383,16 +375,12 @@ $("editionOptions").addEventListener("change", () => {
 $("platform").addEventListener("change", () => {
   const old = {};
   $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
-  $("editionCodes").querySelectorAll("[data-wii-middle]").forEach(input => old[input.dataset.wiiMiddle] = input.value);
   renderCodeFields(old);
 });
 $("region").addEventListener("change", () => {
   const old = {};
   $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
-  $("editionCodes").querySelectorAll("[data-wii-middle]").forEach(input => { old[input.dataset.wiiMiddle] = input.value; });
-  if (isGameCubePlatformName($("platform").value)) {
-    $("editionCodes").querySelectorAll("[data-gc-serial]").forEach(input => { const serial=input.value.trim().toUpperCase(); const hidden=input.closest(".code-row").querySelector("[data-code-edition]"); const suffix=wiiPackageRegionSuffix($("region").value); hidden.value=serial ? `DOL-${serial}${suffix ? `(${suffix})` : ""}` : ""; const label=input.closest(".code-row").querySelector("[data-gc-region]"); if(label) label.textContent=`(${suffix || "地域を選択"})`; });
-  } else if (isWiiPlatformName($("platform").value)) renderCodeFields(old);
+  renderCodeFields(old);
 });
 let ocrTargetEdition = "";
 let tesseractLoadPromise = null;
@@ -624,42 +612,30 @@ function applyRecognizedPackageCode(value, detectedPlatform = "") {
     $("platform").dispatchEvent(new Event("change", { bubbles: true }));
   }
   if (!normalized) { showToast("品番を認識できませんでした"); return; }
-  if (isGameCubePlatformName($("platform").value)) {
-    const selectedEditions = editionsSelected();
-    if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
-    if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
-    const serial = normalized.match(/DOL[-\s]?([A-Z0-9]{4})/i)?.[1] || normalized.match(/^([A-Z0-9]{4})$/)?.[1] || "";
-    const region = normalized.match(/\(?\s*(JPN|USA|EUR|AUS|KOR|TWN|CHN|PAL)\s*\)?/i)?.[1] || $("region").value;
-    if (region && [...$("region").options].some(option => option.value === region)) $("region").value = region;
-    renderCodeFields();
-    const input = [...$("editionCodes").querySelectorAll("[data-gc-serial]")].find(item => item.dataset.gcSerial === ocrTargetEdition);
-    if (input) input.value = serial;
-    if (input) input.dispatchEvent(new Event("input", { bubbles: true }));
-  } else if (isWiiPlatformName($("platform").value)) {
-    const selectedEditions = editionsSelected();
-    if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
-    if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
-    const parts = getWiiPackageParts(normalized);
-    const middle = parts.middle;
-    if (!middle) { showToast("Wiiの品番を特定できません。RVL-X-XXXX(地域) の形式を確認してください"); return; }
-    if (parts.region) $("region").value = parts.region;
-    const old = {};
-    $("editionCodes").querySelectorAll("[data-code-edition]").forEach(input => old[input.dataset.codeEdition] = input.value);
-    old[ocrTargetEdition] = normalized;
-    renderCodeFields(old);
-    const middleInput = [...$("editionCodes").querySelectorAll("[data-wii-middle]")].find(input => input.dataset.wiiMiddle === ocrTargetEdition);
-    const prefixInput = [...$("editionCodes").querySelectorAll("[data-wii-prefix]")].find(input => input.dataset.wiiPrefix === ocrTargetEdition);
-    if (prefixInput) prefixInput.value = parts.prefix;
-    if (middleInput) { middleInput.value = middle; syncWiiCodeInput(middleInput); }
-  } else {
-    const selectedEditions = editionsSelected();
-    if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
-    if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
-    renderCodeFields();
-    const input = [...$("editionCodes").querySelectorAll("[data-code-edition]")].find(item => item.dataset.codeEdition === ocrTargetEdition);
-    if (input) input.value = normalized;
-    const gcRegion = normalized.match(/DOL[-\s]?[A-Z0-9]{4}[-\s]([A-Z]{3})/i);
-    if (gcRegion) $("region").value = gcRegion[1];
+  const selectedEditions = editionsSelected();
+  if (!ocrTargetEdition) ocrTargetEdition = selectedEditions[0] || (getCategory("edition")?.entries || [])[0]?.name || "";
+  if (ocrTargetEdition && !selectedEditions.includes(ocrTargetEdition)) renderEditionOptions([ocrTargetEdition]);
+  const template = getHardwareEntry($("platform").value)?.codeConfig?.template || "";
+  renderCodeFields();
+  const inputs = [...$("editionCodes").querySelectorAll("[data-template-key]")];
+  if (inputs.length === 1) {
+    inputs[0].value = normalized;
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+  } else if (template && inputs.length > 1) {
+    const pieces = template.split(/(\$\{[a-zA-Z][a-zA-Z0-9_]*(?:\|[^}]*)?\})/g);
+    let pattern = "^", keys = [];
+    for (const piece of pieces) {
+      const token = piece.match(/^\$\{([a-zA-Z][a-zA-Z0-9_]*)(?:\|[^}]*)?\}$/);
+      if (token) { if (token[1] === "region") pattern += ".*?"; else { pattern += "(.+?)"; keys.push(token[1]); } }
+      else pattern += piece.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    try {
+      const match = normalized.match(new RegExp(pattern + "$", "i"));
+      if (match) keys.forEach((key, index) => {
+        const input = inputs.find(item => item.dataset.templateKey === key);
+        if (input) { input.value = match[index + 1] || ""; input.dispatchEvent(new Event("input", { bubbles: true })); }
+      });
+    } catch (_) {}
   }
   closeCodeOcrDialog();
   showToast(`${ocrTargetEdition || "選択したエディション"}の品番を反映しました。保存前に確認してください`);
@@ -1359,35 +1335,6 @@ function renderDictionaryEntries() {
   }));
 }
 
-function renderCodeFieldEditor(fields = []) {
-  const host = $("dictCodeFieldList");
-  host.innerHTML = fields.map((field, index) => `<div class="dict-code-field" data-code-field-row="${index}">
-    <label>項目キー<input data-cf="key" value="${escapeHtml(field.key || "")}" placeholder="code"></label>
-    <label>表示名<input data-cf="label" value="${escapeHtml(field.label || "")}" placeholder="4文字コード"></label>
-    <label>種類<select data-cf="type"><option value="input" ${(!field.type || field.type === "input") ? "selected" : ""}>入力</option><option value="fixed" ${field.type === "fixed" ? "selected" : ""}>固定文字</option><option value="select" ${field.type === "select" ? "selected" : ""}>選択肢</option></select></label>
-    <label>初期値<input data-cf="default" value="${escapeHtml(field.default || "")}" placeholder="P"></label>
-    <label>固定文字<input data-cf="value" value="${escapeHtml(field.value || "")}" placeholder="DOL-"></label>
-    <label>入力例<input data-cf="placeholder" value="${escapeHtml(field.placeholder || "")}" placeholder="SMNJ"></label>
-    <label>最大文字数<input data-cf="maxLength" type="number" min="1" max="40" value="${Number(field.maxLength) || 40}"></label>
-    <label>許可文字<input data-cf="allowed" value="${escapeHtml(field.allowed || "")}" placeholder="英数字など"></label>
-    <label class="dict-code-required"><input data-cf="required" type="checkbox" ${field.required === false ? "" : "checked"}> 必須</label>
-    <button type="button" class="quiet" data-remove-code-field>削除</button>
-    ${field.type === "select" ? `<label class="dict-code-options">選択肢（| 区切り）<input data-cf="options" value="${escapeHtml((field.options || []).join("|"))}" placeholder="JPN|USA|EUR"></label>` : ""}
-  </div>`).join("");
-  host.querySelectorAll("[data-remove-code-field]").forEach(button => button.addEventListener("click", () => { button.closest("[data-code-field-row]").remove(); renumberCodeFieldRows(); }));
-  host.querySelectorAll('[data-cf="type"]').forEach(select => select.addEventListener("change", () => { const row = select.closest("[data-code-field-row]"); const fields = readCodeFieldEditor(); fields[Number(row.dataset.codeFieldRow)].type = select.value; renderCodeFieldEditor(fields); }));
-}
-function renumberCodeFieldRows() { $("dictCodeFieldList").querySelectorAll("[data-code-field-row]").forEach((row, i) => row.dataset.codeFieldRow = i); }
-function readCodeFieldEditor() {
-  return [...$("dictCodeFieldList").querySelectorAll("[data-code-field-row]")].map(row => {
-    const get = key => row.querySelector(`[data-cf="${key}"]`);
-    const field = { key: get("key").value.trim(), label: get("label").value.trim(), type: get("type").value, default: get("default").value, value: get("value").value, placeholder: get("placeholder").value, maxLength: Number(get("maxLength").value) || 40, allowed: get("allowed").value, required: get("required").checked };
-    const options = row.querySelector('[data-cf="options"]'); if (options) field.options = options.value.split("|").map(x => x.trim()).filter(Boolean);
-    return field;
-  }).filter(field => field.key);
-}
-$("addCodeField").addEventListener("click", () => { const fields = readCodeFieldEditor(); fields.push({ key: `field${fields.length + 1}`, label: "入力欄", type: "input", maxLength: 40, required: true }); renderCodeFieldEditor(fields); });
-
 function showDictionaryEntryEditor(item = null) {
   $("dictEntryEditor").hidden = false; $("dictEntryId").value = item?.id || ""; $("dictEditorHeading").textContent = item ? "辞書項目を編集" : "辞書項目を追加";
   $("dictEntryName").value = item?.name || ""; $("dictEntryAliases").value = (item?.aliases || []).join("、"); $("dictEntryError").textContent = "";
@@ -1399,7 +1346,6 @@ function showDictionaryEntryEditor(item = null) {
   $("dictEntryTitleDataUrls").value = isHardware ? (item?.titleDataUrls || []).join("\n") : "";
   $("dictEntryCoverUrl").value = isHardware ? (item?.coverUrlTemplate || defaultGameTdbCoverTemplate(item?.coverProvider || "")) : "";
   $("dictEntryCodeTemplate").value = isHardware ? (item?.codeConfig?.template || "") : "";
-  renderCodeFieldEditor(isHardware ? (item?.codeConfig?.fields || []) : []);
   $("hardwareProviderHelp").textContent = isHardware ? (item?.coverProvider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : item?.coverProvider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : item?.coverProvider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : item?.coverProvider === "psp-covers" ? "PSP：PS1/PSPの品番別アート集（jamescook/psx-artwork）から箱絵を取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。") : "";
   const isSeries = activeCategory?.id === "series";
   $("seriesParentField").hidden = !isSeries;
@@ -1416,7 +1362,7 @@ $("dictEntryCoverProvider").addEventListener("change", () => {
   $("dictEntryCoverProvider").dataset.previousProvider = provider;
   $("hardwareProviderHelp").textContent = provider === "gametdb-wii" ? "Wii：Dolphinが管理するGameTDB由来のタイトル一覧を使用します。" : provider === "gametdb-gc" ? "GameCube：Wiiとは別のタイトル一覧を使用します。初期URLはlibretro-databaseのGameCube DATです。" : provider === "psx-covers" ? "PS1：xlenore/psx-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "ps2-covers" ? "PS2：xlenore/ps2-coversの表紙画像を4文字英字＋5桁数字のシリアルで直接取得します。" : provider === "psp-covers" ? "PSP：PS1/PSPの品番別アート集（jamescook/psx-artwork）から箱絵を取得します。" : "独自URLを使う場合は、取得先の仕様とURL変数を設定してください。";
 });
-function hideDictionaryEntryEditor() { $("dictEntryEditor").hidden = true; $("dictEntryId").value = ""; $("dictEntryName").value = ""; $("dictEntryAliases").value = ""; $("dictEntryCoverUrl").value = ""; $("dictEntryCoverProvider").value = ""; $("dictEntryTitleDataUrls").value = ""; $("dictEntryCodeTemplate").value = ""; renderCodeFieldEditor([]); $("hardwareCoverUrlField").hidden = true; $("seriesParentField").hidden = true; $("dictEntryError").textContent = ""; }
+function hideDictionaryEntryEditor() { $("dictEntryEditor").hidden = true; $("dictEntryId").value = ""; $("dictEntryName").value = ""; $("dictEntryAliases").value = ""; $("dictEntryCoverUrl").value = ""; $("dictEntryCoverProvider").value = ""; $("dictEntryTitleDataUrls").value = ""; $("dictEntryCodeTemplate").value = ""; $("hardwareCoverUrlField").hidden = true; $("seriesParentField").hidden = true; $("dictEntryError").textContent = ""; }
 $("openDictionary").addEventListener("click", () => { renderDictionaryCategories(); $("dictionaryDialog").showModal(); });
 $("closeDictionary").addEventListener("click", () => $("dictionaryDialog").close());
 $("closeDictionaryBottom").addEventListener("click", () => $("dictionaryDialog").close());
@@ -1435,14 +1381,12 @@ $("saveDictionaryEntry").addEventListener("click", async () => {
   const coverUrlTemplate = category.id === "hardware" ? $("dictEntryCoverUrl").value.trim() : (existing?.coverUrlTemplate || "");
   const coverProvider = category.id === "hardware" ? $("dictEntryCoverProvider").value : (existing?.coverProvider || "");
   const titleDataUrls = category.id === "hardware" ? unique($("dictEntryTitleDataUrls").value.split(/\r?\n/).map(value => value.trim()).filter(Boolean)) : (existing?.titleDataUrls || []);
-  let codeConfig = existing?.codeConfig || legacyCodeConfigForHardware(name) || null;
+  let codeConfig = existing?.codeConfig || null;
   if (category.id === "hardware") {
-    const template = $("dictEntryCodeTemplate").value.trim(); const fields = readCodeFieldEditor();
-    if (template || fields.length) {
-      if (!template || !fields.length || fields.some(field => !field.key || !["input", "fixed", "select"].includes(field.type) || (field.type === "select" && !field.options?.length))) { $("dictEntryError").textContent = "テンプレートと入力欄を確認してください。選択肢には1つ以上の候補が必要です。"; return; }
-      const keys = fields.map(field => field.key); if (new Set(keys).size !== keys.length) { $("dictEntryError").textContent = "入力欄の項目キーが重複しています。"; return; }
-      codeConfig = { template, fields };
-    } else codeConfig = null;
+    const template = $("dictEntryCodeTemplate").value.trim();
+    if (template && /\$\{[^}]+\}/.test(template)) codeConfig = { template };
+    else if (template) { $("dictEntryError").textContent = "テンプレートには ${変数名} を1つ以上指定してください。"; return; }
+    else codeConfig = null;
   }
   const parentId = category.id === "series" ? $("dictEntryParent").value : (existing?.parentId || "");
   if (category.id === "series" && parentId && parentId === id) { $("dictEntryError").textContent = "自分自身を親シリーズにはできません。"; return; }
@@ -1615,13 +1559,13 @@ $("importDictionaryCsv").addEventListener("change", async event => {
         const proposed = unique([...existing.aliases, ...aliases]); const collision = checkCollision(category, existing.name, proposed, existing.id);
         if (collision) { skipped++; continue; }
         existing.aliases = proposed;
-        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0 && row[idx("coverUrlTemplate")]) existing.coverUrlTemplate = row[idx("coverUrlTemplate")].trim(); if (idx("coverProvider") >= 0) existing.coverProvider = row[idx("coverProvider")] || existing.coverProvider || ""; if (idx("titleDataUrls") >= 0) existing.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { existing.codeConfig = JSON.parse(row[idx("codeConfig")]); } catch (_) {} } if (!existing.codeConfig) existing.codeConfig = legacyCodeConfigForHardware(existing.name); }
+        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0 && row[idx("coverUrlTemplate")]) existing.coverUrlTemplate = row[idx("coverUrlTemplate")].trim(); if (idx("coverProvider") >= 0) existing.coverProvider = row[idx("coverProvider")] || existing.coverProvider || ""; if (idx("titleDataUrls") >= 0) existing.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { existing.codeConfig = normalizeCodeConfig(JSON.parse(row[idx("codeConfig")])); } catch (_) {} } }
         merged++;
       } else {
         const collision = checkCollision(category, name, aliases);
         if (collision) { skipped++; continue; }
         const addedEntry = addEntry(category, name, aliases);
-        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0) addedEntry.coverUrlTemplate = (row[idx("coverUrlTemplate")] || "").trim(); if (idx("coverProvider") >= 0) addedEntry.coverProvider = row[idx("coverProvider")] || ""; if (idx("titleDataUrls") >= 0) addedEntry.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { addedEntry.codeConfig = JSON.parse(row[idx("codeConfig")]); } catch (_) {} } if (!addedEntry.codeConfig) addedEntry.codeConfig = legacyCodeConfigForHardware(addedEntry.name); }
+        if (category.id === "hardware") { if (idx("coverUrlTemplate") >= 0) addedEntry.coverUrlTemplate = (row[idx("coverUrlTemplate")] || "").trim(); if (idx("coverProvider") >= 0) addedEntry.coverProvider = row[idx("coverProvider")] || ""; if (idx("titleDataUrls") >= 0) addedEntry.titleDataUrls = (row[idx("titleDataUrls")] || "").split("|").filter(Boolean); if (idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { addedEntry.codeConfig = normalizeCodeConfig(JSON.parse(row[idx("codeConfig")])); } catch (_) {} } }
         added++;
       }
     }

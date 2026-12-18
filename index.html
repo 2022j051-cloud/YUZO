@@ -53,7 +53,7 @@
       <div class="field"><label for="publisher">メーカー</label><input id="publisher" autocomplete="off"><div id="publisherSuggestions" class="autocomplete-suggestions" hidden></div></div>
     </div>
     <div class="field"><div class="inline-add" style="justify-content:space-between"><label>所持エディション（複数選択可）</label><button type="button" id="autoOcrScan" class="secondary">ハード自動判別スキャン</button></div><div id="editionOptions" class="chips"></div><div class="inline-add"><input id="customEdition" placeholder="独自のエディションを追加"><button type="button" id="addEditionBtn" class="secondary">追加</button></div></div>
-    <div class="field"><label>品番（エディションごと）</label><div id="editionCodes" class="edition-codes"><small class="muted">エディションを選択すると入力欄が表示されます。</small></div><small id="wiiCodeHelp" class="muted" hidden>Wiiの品番は「RVL-P-SMNJ(JPN)」など、実物の表記を基準に扱います。地域表記は固定せず、パッケージから読み取った値を反映します。</small><input id="codeOcrInput" type="file" accept="image/*" capture="environment" hidden></div>
+    <div class="field"><label>品番（エディションごと）</label><div id="editionCodes" class="edition-codes"><small class="muted">エディションを選択すると入力欄が表示されます。</small></div><input id="codeOcrInput" type="file" accept="image/*" capture="environment" hidden></div>
     <div class="field"><label for="region">地域</label><select id="region"><option value="">未選択</option><option value="JPN">日本（JPN）</option><option value="USA">北米（USA）</option><option value="EUR">欧州（EUR）</option><option value="AUS">豪州（AUS）</option><option value="KOR">韓国（KOR）</option><option value="TWN">台湾（TWN）</option><option value="CHN">中国（CHN）</option></select><small class="muted">地域は選択式です。画像URLでは ${region} として利用できます。</small></div>
     <div class="field"><label for="series">シリーズ</label><input id="series" autocomplete="off"><div id="seriesSuggestions" class="autocomplete-suggestions" hidden></div></div>
     <div class="field"><label for="genres">ジャンル（複数可）</label><input id="genres" autocomplete="off"><div id="genreSuggestions" class="autocomplete-suggestions" hidden></div><small class="muted">「、」で区切って複数登録できます。</small></div>
@@ -162,11 +162,8 @@
       <label for="dictEntryTitleDataUrls">タイトルデータURL（1行に1つ）</label>
       <textarea id="dictEntryTitleDataUrls" rows="4" placeholder="https://example.org/game-titles.txt"></textarea>
       <label for="dictEntryCodeTemplate">型番の組み立てテンプレート</label>
-      <input id="dictEntryCodeTemplate" placeholder="例：RVL-${prefix}-${code}(${region})">
-      <p class="small muted">入力欄のキーを ${key} で指定します。${region} はゲーム登録時の地域を使います。括弧やハイフンは文字として直接入力できます。</p>
-      <div class="dict-code-fields-head"><strong>入力欄の設定</strong><button type="button" id="addCodeField" class="quiet">＋ 入力欄を追加</button></div>
-      <div id="dictCodeFieldList" class="dict-code-field-list"></div>
-      <p class="small muted">各欄は「入力」「固定文字」「選択肢」から選べます。初期値は入力欄に表示され、利用者が変更できます。</p>
+      <input id="dictEntryCodeTemplate" placeholder="例：RVL-${prefix|P}-${code}(${region})">
+      <p class="small muted">テンプレートに書いた固定文字はそのまま表示され、${変数名} の部分が登録画面の入力欄になります。${region} はゲーム登録時に選択した地域から反映されます。初期値を設定する場合は ${prefix|P} のように | の後ろへ記入します。括弧やハイフンは文字として直接入力できます。</p>
       <p class="small muted">Wii・GameCubeではタイトルデータURLを使用します。PS1・PS2ではシリアル番号から箱絵URLを直接組み立てるため、タイトルデータURLは不要です。</p>
       <label for="dictEntryCoverUrl">カバー画像URLテンプレート</label>
       <input id="dictEntryCoverUrl" type="url" placeholder="https://.../${region}/${gameId}.${extension}">
