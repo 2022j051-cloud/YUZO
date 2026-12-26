@@ -157,18 +157,23 @@
     <div class="field"><label for="dictEntryAliases">別名・表記ゆれ</label><textarea id="dictEntryAliases" rows="3" placeholder="例：FF、Final Fantasy（「、」または改行で区切る）"></textarea><p class="small muted">別名は検索・入力時に正式名称へ統一されます。別名同士も重複しないように登録してください。</p></div>
     <div class="field hardware-config-fields" id="hardwareCoverUrlField" hidden>
       <label for="dictEntryCoverProvider" hidden>旧オンライン取得方式</label>
-      <select id="dictEntryCoverProvider" hidden><option value="">独自URLテンプレート</option><option value="gametdb-wii">GameTDB / Wii</option><option value="gametdb-gc">GameTDB / GameCube</option><option value="psx-covers">PS1 Covers / PlayStation</option><option value="ps2-covers">PS2 Covers / PlayStation 2</option></select>
+      <select id="dictEntryCoverProvider" hidden><option value="">独自URLテンプレート</option><option value="gametdb-wii">GameTDB / Wii</option><option value="gametdb-gc">GameTDB / GameCube</option><option value="psx-covers">PS1 Covers / PlayStation</option><option value="ps2-covers">PS2 Covers / PlayStation 2</option><option value="gamedb-gba">GameDB-GBA → Libretro</option></select>
       <p id="hardwareProviderHelp" class="small muted" hidden></p>
       <label for="dictEntryTitleDataUrls">タイトルデータURL（1行に1つ）</label>
       <textarea id="dictEntryTitleDataUrls" rows="4" placeholder="https://example.org/game-titles.txt"></textarea>
       <label for="dictEntryCodeTemplate">型番の組み立てテンプレート</label>
-      <input id="dictEntryCodeTemplate" placeholder="例：RVL-${prefix|P}-${code}(${region})">
-      <p class="small muted">テンプレートに書いた固定文字はそのまま表示され、${変数名} の部分が登録画面の入力欄になります。${region} はゲーム登録時に選択した地域から反映されます。初期値を設定する場合は ${prefix|P} のように | の後ろへ記入します。括弧やハイフンは文字として直接入力できます。</p>
+      <input id="dictEntryCodeTemplate" placeholder="例：RVL-${code}(${region})">
+      <p class="small muted">テンプレートに書いた固定文字はそのまま表示され、${変数名} の部分が登録画面の入力欄になります。${region} はゲーム登録時に選択した地域から反映されます。初期値を設定する場合は ${code|初期値} のように | の後ろへ記入します。${region} は JPN/USA/EUR、${coverRegion} は画像用の JA/US/EN に変換されます。括弧やハイフンは固定文字として入力できます。</p>
       <p class="small muted">Wii・GameCubeではタイトルデータURLを使用します。PS1・PS2ではシリアル番号から箱絵URLを直接組み立てるため、タイトルデータURLは不要です。</p>
+      <label for="dictEntryVariableRules">変数ごとの入力制限（JSON・任意）</label>
+      <textarea id="dictEntryVariableRules" rows="3" placeholder='{"alpha":{"type":"alpha","minLength":4,"maxLength":4},"number":{"type":"numeric","minLength":5,"maxLength":5}}'></textarea>
+      <p class="small muted">codeは文字数無制限・英数字。個別制限が必要な変数だけ設定します。typeは alphanumeric / alpha / numeric。</p>
       <label for="dictEntryCoverUrl">カバー画像URLテンプレート</label>
-      <input id="dictEntryCoverUrl" type="url" placeholder="https://.../${region}/${gameId}.${extension}">
-      <p class="small muted">変数：${serial}（パッケージ品番）、${title}（タイトル）、${platform}（ハード）、${region}（画像サービス側の地域値）、${gameId}（特定した6文字ID）、${extension}（png / jpg）。設定値と実際の照合ログを「取得元・直近の照合ログ」で確認できます。</p>
+      <input id="dictEntryCoverUrl" type="url" placeholder="https://.../${coverRegion}/${gameId}.${extension}">
+      <p class="small muted">変数：${serial}、${title}、${platform}、${region}（JPN/USA/EUR）、${coverRegion}（JA/US/EN）、${gameId}、${extension}。設定値と実際の照合ログを「取得元・直近の照合ログ」で確認できます。</p>
     </div>
+    <div class="field" id="regionCodeField" hidden><label for="dictEntryRegionCode">地域コード（JPN / USA / EUR）</label><input id="dictEntryRegionCode" maxlength="8" placeholder="JPN"><label for="dictEntryCoverRegionCode">画像取得用コード（JA / US / EN）</label><input id="dictEntryCoverRegionCode" maxlength="8" placeholder="JA"></div>
+    <div class="field" id="makerCodeField" hidden><label for="dictEntryMakerCode">メーカーコード（Wii・GCのID補完用）</label><input id="dictEntryMakerCode" maxlength="2" placeholder="例：01"><p class="small muted">このメーカーに属するソフトのGameTDB IDを補完するために使います。</p></div>
     <div class="field" id="seriesParentField" hidden><label for="dictEntryParent">親シリーズ（任意）</label><select id="dictEntryParent"><option value="">なし（親シリーズ）</option></select><p class="small muted">例：親「マリオ」、子「マリオカート」。親子2階層で管理できます。</p></div>
     <p id="dictEntryError" class="error" role="alert"></p>
     <div class="form-actions"><button type="button" id="cancelDictionaryEntry" class="secondary">キャンセル</button><button type="button" id="saveDictionaryEntry" class="primary">保存</button></div>
