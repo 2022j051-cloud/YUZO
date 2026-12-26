@@ -42,7 +42,7 @@
     <div class="field cover-tools">
       <label>ジャケット画像</label>
       <div class="inline-add"><button type="button" id="lookupCodeCoverBtn" class="primary">品番からジャケット取得</button><button type="button" id="searchCoverBtn" class="secondary">タイトル＋ハードで画像検索</button></div>
-      <small class="muted">Wii・GameCubeはハード別のタイトルデータを照合してゲームIDを特定し、GameTDBのカバー画像を取得します。取得先と照合過程は「取得元・直近の照合ログ」で確認できます。その他のハードは辞書に設定したURLテンプレートを使います。見つからない場合は「タイトル＋ハードで画像検索」も利用できます。</small>
+      <small class="muted">品番・地域・メーカー情報を使って辞書に設定した照合方式と画像URLから取得します。取得過程は「取得元・直近の照合ログ」で確認できます。見つからない場合は「タイトル＋ハードで画像検索」も利用できます。</small>
       <div class="inline-add"><input id="coverUrl" type="url" placeholder="https://... 画像URLを貼り付け"><button type="button" id="useCoverUrl" class="secondary">URLを適用</button></div>
       <small class="muted">URL画像はネット接続が必要です。長期保存・オフライン利用には画像ファイルとして保存して登録するのがおすすめです。</small>
       <details class="cover-lookup-details"><summary>取得元・直近の照合ログ</summary><pre id="coverLookupLog">取得ログはまだありません。</pre></details>
@@ -54,7 +54,7 @@
     </div>
     <div class="field"><div class="inline-add" style="justify-content:space-between"><label>所持エディション（複数選択可）</label><button type="button" id="autoOcrScan" class="secondary">ハード自動判別スキャン</button></div><div id="editionOptions" class="chips"></div><div class="inline-add"><input id="customEdition" placeholder="独自のエディションを追加"><button type="button" id="addEditionBtn" class="secondary">追加</button></div></div>
     <div class="field"><label>品番（エディションごと）</label><div id="editionCodes" class="edition-codes"><small class="muted">エディションを選択すると入力欄が表示されます。</small></div><input id="codeOcrInput" type="file" accept="image/*" capture="environment" hidden></div>
-    <div class="field"><label for="region">地域</label><select id="region"><option value="">未選択</option><option value="JPN">日本（JPN）</option><option value="USA">北米（USA）</option><option value="EUR">欧州（EUR）</option><option value="AUS">豪州（AUS）</option><option value="KOR">韓国（KOR）</option><option value="TWN">台湾（TWN）</option><option value="CHN">中国（CHN）</option></select><small class="muted">地域は選択式です。画像URLでは ${region} として利用できます。</small></div>
+    <div class="field"><label for="region">地域</label><select id="region"><option value="">未選択</option><option value="JPN">日本（JPN）</option><option value="USA">北米（USA）</option><option value="EUR">欧州（EUR）</option></select><small class="muted">地域コードと画像取得用コードは地域マスター辞書から参照します。</small></div>
     <div class="field"><label for="series">シリーズ</label><input id="series" autocomplete="off"><div id="seriesSuggestions" class="autocomplete-suggestions" hidden></div></div>
     <div class="field"><label for="genres">ジャンル（複数可）</label><input id="genres" autocomplete="off"><div id="genreSuggestions" class="autocomplete-suggestions" hidden></div><small class="muted">「、」で区切って複数登録できます。</small></div>
     <div class="field"><label for="tags">自由タグ</label><input id="tags" autocomplete="off"><div id="tagSuggestions" class="autocomplete-suggestions" hidden></div><small class="muted">「、」で区切って複数登録できます。</small></div>
@@ -67,7 +67,7 @@
 
 <dialog id="codeOcrDialog" class="ocr-dialog">
   <div class="dialog-head"><div><div class="eyebrow">PACKAGE CODE SCANNER</div><h2>品番をスキャン</h2></div><button type="button" id="closeCodeOcr" class="icon-btn" aria-label="閉じる">✕</button></div>
-  <p class="small muted">ハードを選ぶ必要はありません。カメラ映像全体から品番らしい文字列を探します。認識候補をタップして確定できます。Wii・ゲームキューブに加え、Nintendo DS/3DS/Switch、GBA、PlayStation系の一部品番形式を判別します。</p>
+  <p class="small muted">ハードを選ぶ必要はありません。カメラ映像全体から品番らしい文字列を探します。認識候補をタップして確定できます。登録した型番テンプレートに従って入力・照合します。</p>
   <div class="ocr-camera-stage">
     <video id="ocrVideo" autoplay muted playsinline></video>
     <div class="ocr-guide-frame" aria-hidden="true"><span>品番を画面内に映してください</span></div>
@@ -156,21 +156,20 @@
     <div class="field"><label for="dictEntryName">正式名称（表示名）</label><input id="dictEntryName" maxlength="160" placeholder="例：ファイナルファンタジー"></div>
     <div class="field"><label for="dictEntryAliases">別名・表記ゆれ</label><textarea id="dictEntryAliases" rows="3" placeholder="例：FF、Final Fantasy（「、」または改行で区切る）"></textarea><p class="small muted">別名は検索・入力時に正式名称へ統一されます。別名同士も重複しないように登録してください。</p></div>
     <div class="field hardware-config-fields" id="hardwareCoverUrlField" hidden>
-      <label for="dictEntryCoverProvider" hidden>旧オンライン取得方式</label>
-      <select id="dictEntryCoverProvider" hidden><option value="">独自URLテンプレート</option><option value="gametdb-wii">GameTDB / Wii</option><option value="gametdb-gc">GameTDB / GameCube</option><option value="psx-covers">PS1 Covers / PlayStation</option><option value="ps2-covers">PS2 Covers / PlayStation 2</option><option value="gamedb-gba">GameDB-GBA → Libretro</option></select>
-      <p id="hardwareProviderHelp" class="small muted" hidden></p>
+      <label for="dictEntryLookupType">照合方式キー</label>
+      <input id="dictEntryLookupType" placeholder="例：emulator-db-id / serial-image / code-title-image">
+      <label for="dictEntryLookupConfig">照合設定（JSON）</label>
+      <textarea id="dictEntryLookupConfig" rows="3" placeholder='{"consolePath":"wii"}'></textarea>
+      <p id="hardwareProviderHelp" class="small muted"></p>
       <label for="dictEntryTitleDataUrls">タイトルデータURL（1行に1つ）</label>
       <textarea id="dictEntryTitleDataUrls" rows="4" placeholder="https://example.org/game-titles.txt"></textarea>
       <label for="dictEntryCodeTemplate">型番の組み立てテンプレート</label>
       <input id="dictEntryCodeTemplate" placeholder="例：RVL-${code}(${region})">
       <p class="small muted">テンプレートに書いた固定文字はそのまま表示され、${変数名} の部分が登録画面の入力欄になります。${region} はゲーム登録時に選択した地域から反映されます。初期値を設定する場合は ${code|初期値} のように | の後ろへ記入します。${region} は JPN/USA/EUR、${coverRegion} は画像用の JA/US/EN に変換されます。括弧やハイフンは固定文字として入力できます。</p>
-      <p class="small muted">Wii・GameCubeではタイトルデータURLを使用します。PS1・PS2ではシリアル番号から箱絵URLを直接組み立てるため、タイトルデータURLは不要です。</p>
-      <label for="dictEntryVariableRules">変数ごとの入力制限（JSON・任意）</label>
-      <textarea id="dictEntryVariableRules" rows="3" placeholder='{"alpha":{"type":"alpha","minLength":4,"maxLength":4},"number":{"type":"numeric","minLength":5,"maxLength":5}}'></textarea>
-      <p class="small muted">codeは文字数無制限・英数字。個別制限が必要な変数だけ設定します。typeは alphanumeric / alpha / numeric。</p>
+      <p class="small muted">取得方式・照合URL・画像URLは辞書CSVで管理します。${makerCode} はメーカー辞書のメーカーコードを参照します。</p>
       <label for="dictEntryCoverUrl">カバー画像URLテンプレート</label>
       <input id="dictEntryCoverUrl" type="url" placeholder="https://.../${coverRegion}/${gameId}.${extension}">
-      <p class="small muted">変数：${serial}、${title}、${platform}、${region}（JPN/USA/EUR）、${coverRegion}（JA/US/EN）、${gameId}、${extension}。設定値と実際の照合ログを「取得元・直近の照合ログ」で確認できます。</p>
+      <p class="small muted">変数：${serial}、${serialPrefix}、${serialDigits}、${title}、${platform}、${region}、${coverRegion}、${makerCode}、${gameId}、${extension}。設定値と実際の照合ログを「取得元・直近の照合ログ」で確認できます。</p>
     </div>
     <div class="field" id="regionCodeField" hidden><label for="dictEntryRegionCode">地域コード（JPN / USA / EUR）</label><input id="dictEntryRegionCode" maxlength="8" placeholder="JPN"><label for="dictEntryCoverRegionCode">画像取得用コード（JA / US / EN）</label><input id="dictEntryCoverRegionCode" maxlength="8" placeholder="JA"></div>
     <div class="field" id="makerCodeField" hidden><label for="dictEntryMakerCode">メーカーコード（Wii・GCのID補完用）</label><input id="dictEntryMakerCode" maxlength="2" placeholder="例：01"><p class="small muted">このメーカーに属するソフトのGameTDB IDを補完するために使います。</p></div>

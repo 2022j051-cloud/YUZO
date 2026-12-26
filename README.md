@@ -14,28 +14,37 @@
 - コレクションのバックアップ・復元
 - 表示設定、シリーズの親子管理
 
-## 型番テンプレート
+## 型番テンプレート・辞書設定
 
-型番入力欄はハード辞書のテンプレートから自動生成します。固定文字はそのまま表示し、`${変数名}` が入力欄になります。`${region}` と `${coverRegion}` は登録画面の地域選択から辞書参照で反映されます。
+型番入力欄はハード辞書のテンプレートから自動生成します。固定文字はそのまま表示し、`${変数名}` が入力欄になります。`code` の文字数は無制限で、入力欄の文字は英数字に限定します。変数ごとの文字数・文字種の個別設定は行いません。
 
 例：
 
 - Wii：`RVL-${code}(${region})`
 - GameCube：`DOL-${code}(${region})`
-- PlayStation / PS2 / PSP：`${alpha}-${number}`
+- PlayStation / PS2：`${alpha}-${number}`
+- PSP：`${serial}`
 - GBA：`AGB-${code}`
 
-`code` は文字数無制限です。入力値は英数字のみを許可します。文字数や文字種を個別に制限したい変数は、ハード辞書の「変数ごとの入力制限」にJSONで設定します。例：`{"alpha":{"type":"alpha","minLength":4,"maxLength":4},"number":{"type":"numeric","minLength":5,"maxLength":5}}`。旧テンプレートの `${prefix|P}-` は読み込み時に取り除きます。
+`${region}` は地域辞書の地域コード、`${coverRegion}` は画像取得用コード、`${makerCode}` はメーカー辞書のメーカーコードを参照します。メーカーコードはメーカー辞書の項目ごとに設定します。
 
-## 地域・メーカー辞書
+## 地域・メーカー・箱絵取得設定
 
-地域辞書には選択値（JPN / USA / EUR）と画像取得用コード（JA / US / EN）を登録します。型番テンプレートでは `${region}`、画像URLでは `${coverRegion}` を使います。メーカー辞書項目にはWii・GameCubeのID補完に使うメーカーコードを設定できます。
+同梱の `yuzo_dictionary_cover_settings.csv` を「辞書CSVの読み込み」から取り込んでください。地域はJPN・USA・EURの3項目で、地域コードと画像取得用コードだけを管理します。メーカー辞書にはNintendo / 任天堂のメーカーコード `01` を初期登録しています。必要なメーカーは辞書に追加してください。
 
-## 箱絵取得
+箱絵取得設定はCSVのハード項目にまとめています。主な列は次のとおりです。
 
-直接取得URLに加えて、GBAは2段階取得に対応します。GBAの4文字コードを [GameDB-GBA](https://github.com/niemasd/GameDB-GBA) の `GBA.titles.json` でタイトルに変換し、そのタイトル名を [Libretro Game Boy Advance Boxarts](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance) の `Named_Boxarts` に渡して画像を取得します。辞書CSVにはこの取得元URL・画像URLテンプレート・`AGB-${code}` を設定済みです。
+- `lookupType`：直接シリアル取得、ROM識別DB照合、コードからタイトルを照合する方式など
+- `lookupConfig`：方式固有の設定（JSON）
+- `titleDataUrls`：ROM識別コード・タイトル情報の参照先
+- `coverUrlTemplate`：画像取得URL
+- `codeConfig`：登録画面の型番テンプレート
 
-辞書CSVには辞書項目、地域変換コード、メーカーコード、ハードのカバーURL、タイトルデータURL、型番テンプレート、変数別入力制限が含まれます。2段階取得先はハード辞書の設定に保存され、登録画面に方式選択欄は設けません。
+初期CSVにはWii・GameCubeのROM識別DB照合、PS1・PS2・PSPのシリアル直接取得、GBAの2段階取得設定を含めています。Wii・GameCubeは製品コード部分とメーカー辞書のメーカーコードを組み合わせ、データベース内の6文字ゲームIDを優先して特定します。GBAは4文字ゲームコードからGameDB-GBAでタイトル情報を引き、タイトル表示名と画像検索キーを分離してLibretroのNamed_Boxarts画像名に渡します。辞書のlookupConfigでは地域別のtitleField / imageKeyFieldも指定できます。ただし、初期データの日本版画像キー網羅性は実タイトルでの検証が必要です。
+
+PS1・PS2・PSPの複数枚組は、登録されている型番から最初に画像が見つかった1枚を箱絵として採用します。ディスク番号を自動生成しません。
+
+検索データベースと画像データベースのタイトル表記・地域収録状況は一致しない場合があります。特にGBAの日本版タイトル照合は実タイトルでの追加確認が必要です。画像が見つからない場合は手動画像登録または「タイトル＋ハードで画像検索」を利用できます。
 
 ## バックアップ
 
