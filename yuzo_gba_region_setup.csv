@@ -1,5 +1,0 @@
-﻿category,categoryId,entryId,name,aliases,coverUrlTemplate,coverProvider,titleDataUrls,codeConfig,regionCode,coverRegionCode,makerCode,parentName
-地域,region,,JPN,日本,,,,,JPN,JA,,
-地域,region,,USA,北米|North America,,,,,USA,US,,
-地域,region,,EUR,欧州|Europe,,,,,EUR,EN,,
-ハード,hardware,,Game Boy Advance,GBA|ゲームボーイアドバンス,https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/${title}.png,gamedb-gba,https://raw.githubusercontent.com/niemasd/GameDB-GBA/main/GBA.titles.json,"{""template"":""AGB-${code}"",""variables"":{}}",,,,
