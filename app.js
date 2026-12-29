@@ -1144,41 +1144,99 @@ async function lookupGameTdbCover(title, platform, region, codes) {
   throw new Error(`ゲームID ${id} は特定できましたが、対応するカバー画像が見つかりませんでした`);
 }
 async function lookupGbaCover(platform, codes, hardware) {
-  const rawCode = String(codes.find(Boolean) || "").toUpperCase();
-  const codeMatch = rawCode.match(/(?:AGB[- ]?)?([A-Z0-9]{4})/);
+  const rawCode = String(codes.find(Boolean) || "").toUpperCase().trim();
+  // GameDB-GBA's GBA.titles.json is keyed by No-Intro serial numbers
+  // (e.g. AGB-BPEJ-JPN), not by the four-character ROM game code alone.
+  const codeMatch = rawCode.match(/(?:^|[^A-Z0-9])(?:AGB[- ]?)?([A-Z0-9]{4})(?:[- ]?(JPN|USA|EUR|AUS|KOR|CHN))?(?:$|[^A-Z0-9])/);
   const code = codeMatch?.[1] || "";
-  if (!/^[A-Z0-9]{4}$/.test(code)) throw new Error("GBAの4文字ゲームコードを入力してください");
-  const urls = hardware.titleDataUrls || [];
+  if (!/^[A-Z0-9]{4}$/.test(code)) throw new Error("GBAの4文字ゲームコード（例：BPEJ）を入力してください");
+  const urls = Array.isArray(hardware.titleDataUrls) ? hardware.titleDataUrls.filter(Boolean) : [];
   if (!urls.length) throw new Error("タイトルデータURLが未設定です");
   const config = hardware.lookupConfig || {};
   const region = templateRegionValue();
-  const lines = [`ハード: ${platform}`, `ROMゲームコード: ${code}`, `地域コード: ${region || "（未選択）"}`, `タイトルデータURL: ${urls.join(" | ")}`]; setCoverLookupLog(lines);
-  let title = "", imageKey = "";
-  for (const dataUrl of urls) {
-    const response = await fetch(dataUrl, { cache: "no-cache" });
-    if (!response.ok) throw new Error(`タイトルデータ取得失敗: HTTP ${response.status}`);
-    const data = await response.json();
-    const record = data[code] ?? data[code.toLowerCase()];
-    if (record === undefined || record === null) continue;
-    const localizedTitleField = config.titleFieldByRegion?.[region] || config.titleField || "title";
-    const localizedImageField = config.imageKeyFieldByRegion?.[region] || config.imageKeyField || "imageKey";
-    if (typeof record === "string") { title = record; imageKey = record; }
-    else {
-      const localizedRecord = record[region] && typeof record[region] === "object" ? record[region] : record;
-      title = String(localizedRecord?.[localizedTitleField] || localizedRecord?.title || localizedRecord?.name || "").trim();
-      imageKey = String(localizedRecord?.[localizedImageField] || localizedRecord?.imageKey || localizedRecord?.title || localizedRecord?.name || title).trim();
+  const regionEntry = selectedRegionEntry();
+  const regionCode = String(regionEntry?.regionCode || region || "").toUpperCase();
+  const regionAliases = { JPN: ["JPN", "JAPAN"], USA: ["USA", "US"], EUR: ["EUR", "EUROPE"], AUS: ["AUS", "AUSTRALIA"], KOR: ["KOR", "KOREA"], CHN: ["CHN", "CHINA"] };
+  const regionCandidates = regionAliases[regionCode] || [regionCode].filter(Boolean);
+  const expectedSerials = regionCandidates.map(r => `AGB-${code}-${r}`);
+  const lines = [`ハード: ${platform}`, `ROMゲームコード: ${code}`, `地域コード: ${regionCode || "（未選択）"}`, `照合候補シリアル: ${expectedSerials.join(", ") || "地域指定なし"}`, `タイトルデータURL: ${urls.join(" | ")}`];
+  setCoverLookupLog(lines);
+
+  const normalizeKey = value => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const extractTitle = value => {
+    if (typeof value === "string") return value.trim();
+    if (!value || typeof value !== "object") return "";
+    for (const key of ["title", "name", "gameTitle", "romTitle", "serialTitle"]) {
+      if (typeof value[key] === "string" && value[key].trim()) return value[key].trim();
     }
-    if (title || imageKey) break;
+    return "";
+  };
+  let title = "", matchedKey = "", sourceUrl = "";
+  const errors = [];
+  for (const dataUrl of urls) {
+    try {
+      const response = await fetch(dataUrl, { cache: "no-cache" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data || typeof data !== "object") throw new Error("JSONの形式がオブジェクトではありません");
+      const entries = Array.isArray(data) ? data.map((value, index) => [String(index), value]) : Object.entries(data);
+      const normalizedExpected = expectedSerials.map(normalizeKey);
+      const matches = entries.filter(([key]) => {
+        const normalized = normalizeKey(key);
+        return normalizedExpected.includes(normalized) ||
+          (normalized.includes(normalizeKey(`AGB-${code}-`)) && (!regionCandidates.length || regionCandidates.some(r => normalized.endsWith(normalizeKey(r))))) ||
+          normalized === normalizeKey(code) ||
+          normalized.endsWith(normalizeKey(`-${code}`));
+      });
+      // Prefer exact regional serial, then a bare four-character key.
+      matches.sort((a, b) => {
+        const score = key => {
+          const n = normalizeKey(key);
+          const exact = normalizedExpected.indexOf(n);
+          if (exact >= 0) return 100 - exact;
+          if (n === normalizeKey(code)) return 50;
+          return 10;
+        };
+        return score(b[0]) - score(a[0]);
+      });
+      for (const [key, value] of matches) {
+        const candidateTitle = extractTitle(value);
+        if (candidateTitle) { title = candidateTitle; matchedKey = key; sourceUrl = dataUrl; break; }
+      }
+      if (title) break;
+      errors.push(`${dataUrl}: 品番キーに一致するタイトルなし`);
+    } catch (error) {
+      errors.push(`${dataUrl}: ${error.message || String(error)}`);
+    }
   }
-  if (!title && !imageKey) throw new Error(`${code} に一致するGBAタイトルが見つかりませんでした`);
-  imageKey ||= title;
-  lines.push(`取得タイトル: ${title || "（未提供）"}`, `画像検索キー: ${imageKey}`); setCoverLookupLog(lines);
+  if (!title) {
+    lines.push(`照合失敗: ${errors.join(" / ")}`);
+    setCoverLookupLog(lines);
+    throw new Error(`${expectedSerials[0] || code} に一致するタイトルが見つかりませんでした。GameDB-GBAのJSONが品番シリアルをキーにしたGBA.titles.jsonか確認してください`);
+  }
+
+  lines.push(`一致キー: ${matchedKey}`, `取得タイトル: ${title}`, `使用データURL: ${sourceUrl}`);
+  setCoverLookupLog(lines);
   const template = hardware.coverUrlTemplate;
   if (!template) throw new Error("CSVにGBAのカバー画像URLテンプレートがありません");
-  const url = makeCoverUrl(template, code, title, platform, region, code, "png", { alpha: "", number: code, imageKey });
-  lines.push(`画像検索URL: ${url}`, `地域: ${region || "未選択"} / 画像地域: ${templateCoverRegionValue() || "未設定"}`); setCoverLookupLog(lines);
-  if (await probeImage(url)) { lines.push("結果: GBA箱絵を取得しました"); setCoverLookupLog(lines); return { url, title: title || imageKey, code }; }
-  throw new Error(`画像キー「${imageKey}」の箱絵が見つかりません。地域別の画像キー・画像URLテンプレート・収録状況を確認してください`);
+  const imageKeys = unique([
+    title,
+    title.replace(/\s+/g, " ").trim(),
+    title.replace(/_/g, " ")
+  ]);
+  for (const imageKey of imageKeys) {
+    const url = makeCoverUrl(template, code, title, platform, regionCode, code, "png", { alpha: "", number: code, imageKey });
+    lines.push(`画像確認: ${url}`);
+    setCoverLookupLog(lines);
+    if (await probeImage(url)) {
+      lines.push(`結果: GBA箱絵を取得しました（${imageKey}）`);
+      setCoverLookupLog(lines);
+      return { url, title, code, matchedKey };
+    }
+  }
+  lines.push("結果: タイトル照合には成功しましたが、Libretro Named_Boxartsに一致する画像ファイルがありませんでした");
+  setCoverLookupLog(lines);
+  throw new Error(`タイトル「${title}」は照合できましたが、対応する箱絵が見つかりませんでした`);
 }
 
 async function lookupSonySerialCover(platform, codes, template) {
