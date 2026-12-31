@@ -1,63 +1,145 @@
-# 遊蔵（Yūzō）
+# 遊蔵（Yūzō）— 再発進版 v1.0
 
-遊蔵は、家庭用ゲームソフトの所蔵品を登録・検索・管理するPWAです。GitHub Pagesで公開し、ブラウザー内のIndexedDBを主な保存先として利用します。IndexedDBが使えない場合はlocalStorageへフォールバックします。
+遊蔵は、家庭用ゲームソフトの所蔵品を登録・検索・管理するPWAです。GitHub Pagesで公開し、IndexedDBを主な保存先として使用します。IndexedDBが使えない場合はlocalStorageへフォールバックします。
 
-## 主な機能
+## 今回の再設計方針
 
-- ゲームの登録・編集・削除、タイトル検索、絞り込み
-- ハード、メーカー、シリーズ、地域、ジャンル、タグ、エディションのマスタ辞書管理
-- エディションごとの品番管理
-- ハード辞書に登録した型番テンプレートから、登録画面の品番入力欄を自動生成
-- ハード別のカバー画像URLテンプレートと、必要な場合のタイトルデータURL
-- 箱絵のURL指定、タイトル・ハードによる画像検索
-- 辞書CSVの書き出し・読み込み
-- コレクションのバックアップ・復元
-- 表示設定、シリーズの親子管理
+- 辞書CSVをハード別設定の唯一の編集元にする。
+- HTMLにはハード別の取得条件を持たせない。
+- JavaScriptにはWii・GBA・PlayStationなどのハード名による取得分岐を持たせない。
+- JavaScriptはCSVの `lookupConfig` を読み、共通の処理エンジンで実行する。
+- CSV内の設定はJSONと定義済み処理命令で記述する。CSVから任意のJavaScriptを評価・実行しない。
+- 地域コードは地域辞書の `name` に統一し、画像用コードだけ `coverRegionCode` に設定する。
 
-## 型番テンプレート・辞書設定
+## 辞書CSVの列
 
-型番入力欄はハード辞書のテンプレートから自動生成します。固定文字はそのまま表示し、`${変数名}` が入力欄になります。`code` の文字数は無制限で、入力欄の文字は英数字に限定します。変数ごとの文字数・文字種の個別設定は行いません。
+| 列 | 用途 |
+|---|---|
+| `category` | 辞書の種類（地域、メーカー、ハードなど） |
+| `name` | 項目名。地域ではJPN / USA / EURそのもの |
+| `aliases` | 通常の辞書項目の別名。地域では空欄 |
+| `coverUrlTemplate` | 最終的なカバー画像URLテンプレート |
+| `lookupConfig` | ハード別の型番テンプレート、変数定義、取得手順 |
+| `coverRegionCode` | 地域辞書で使う画像取得用コード |
+| `makerCode` | メーカー辞書で使うメーカーコード |
+| `parentName` | シリーズの親項目 |
 
-例：
+廃止列：`categoryId`、`entryId`、`regionCode`、`lookupType`、`titleDataUrls`、`codeConfig`。
 
-- Wii：`RVL-${code}(${region})`
-- GameCube：`DOL-${code}(${region})`
-- PlayStation / PS2：`${alpha}-${number}`
-- PSP：`${serial}`
-- GBA：`AGB-${code}`
+`entryId` はCSVから削除しました。アプリ内部の辞書IDは、シリーズ親子関係や辞書編集・削除の参照に必要なため維持します。
 
-`${region}` は地域辞書の地域コード、`${coverRegion}` は画像取得用コード、`${makerCode}` はメーカー辞書のメーカーコードを参照します。メーカーコードはメーカー辞書の項目ごとに設定します。
+旧CSVの読み込みでは、旧 `lookupType` / `titleDataUrls` / `codeConfig` の一部を新しい `lookupConfig` に変換する互換処理があります。新規設定・CSV出力には旧列を使用しません。
 
-## 地域・メーカー・箱絵取得設定
+## lookupConfig の構造
 
-同梱の `yuzo_dictionary_cover_settings.csv` を「辞書CSVの読み込み」から取り込んでください。地域はJPN・USA・EURの3項目で、地域コードと画像取得用コードだけを管理します。メーカー辞書にはNintendo / 任天堂のメーカーコード `01` を初期登録しています。必要なメーカーは辞書に追加してください。
+```json
+{
+  "codeTemplate": "AGB-${gameCode}",
+  "variables": {
+    "gameCode": {
+      "label": "4文字ゲームコード",
+      "minLength": 4,
+      "maxLength": 4,
+      "characterSet": "alphanumeric",
+      "transform": "upper",
+      "required": true
+    }
+  },
+  "steps": [
+    { "op": "extract", "from": "input.code", "pattern": "(?:AGB[- ]?)?([A-Z0-9]{4})", "groups": { "gameCode": 1 } },
+    { "op": "fetch", "url": "https://example.org/titles.json", "response": "json", "as": "database" },
+    { "op": "lookup", "from": "database", "key": "${gameCode}", "as": "record" },
+    { "op": "assign", "target": "title", "paths": ["record.title", "record.name"] }
+  ],
+  "extensions": ["png", "jpg"]
+}
+```
 
-箱絵取得設定はCSVのハード項目にまとめています。主な列は次のとおりです。
+### 変数定義
 
-- `lookupType`：直接シリアル取得、ROM識別DB照合、コードからタイトルを照合する方式など
-- `lookupConfig`：方式固有の設定（JSON）
-- `titleDataUrls`：ROM識別コード・タイトル情報の参照先
-- `coverUrlTemplate`：画像取得URL
-- `codeConfig`：登録画面の型番テンプレート
+`variables` のキーが変数名です。名前はハードごとに自由に決められます。
 
-初期CSVにはWii・GameCubeのROM識別DB照合、PS1・PS2・PSPのシリアル直接取得、GBAの2段階取得設定を含めています。Wii・GameCubeは製品コード部分とメーカー辞書のメーカーコードを組み合わせ、データベース内の6文字ゲームIDを優先して特定します。GBAは4文字ゲームコードからGameDB-GBAでタイトル情報を引き、タイトル表示名と画像検索キーを分離してLibretroのNamed_Boxarts画像名に渡します。辞書のlookupConfigでは地域別のtitleField / imageKeyFieldも指定できます。ただし、初期データの日本版画像キー網羅性は実タイトルでの検証が必要です。
+- `label`：登録画面に表示する名前
+- `placeholder`：入力欄のプレースホルダー
+- `minLength` / `maxLength`：最小・最大文字数
+- `characterSet`：`alphanumeric` / `digits` / `letters`
+- `pattern`：入力値全体に適用する正規表現
+- `transform`：`upper` / `lower`
+- `required`：必須かどうか（既定値はtrue）
+- `source`：アプリの入力情報を変数に渡す場合の参照先（例：`input.title`、`input.platform`、`input.makerCode`）
+- `default`：初期値
 
-PS1・PS2・PSPの複数枚組は、登録されている型番から最初に画像が見つかった1枚を箱絵として採用します。ディスク番号を自動生成しません。
+共通で予約しているテンプレート変数は地域由来の `${region}` と `${coverRegion}` のみです。その他は `lookupConfig.variables` で定義します。画像拡張子は候補ごとにエンジンが `${extension}` へ渡します。
 
-検索データベースと画像データベースのタイトル表記・地域収録状況は一致しない場合があります。特にGBAの日本版タイトル照合は実タイトルでの追加確認が必要です。画像が見つからない場合は手動画像登録または「タイトル＋ハードで画像検索」を利用できます。
+### 現在の初期CSVで使う変数の棚卸し
 
-## バックアップ
+| 変数 | どこで作るか | 使用先 |
+|---|---|---|
+| `region` | 地域辞書の `name` | 型番テンプレート・取得手順 |
+| `coverRegion` | 地域辞書の `coverRegionCode` | 画像URL |
+| `extension` | `lookupConfig.extensions` の候補 | 画像URL |
+| `code` | Wii / GameCubeの入力欄 | ゲームID照合の正規表現 |
+| `alpha` / `number` | PlayStation / PS2の入力欄 | 型番の組み立て |
+| `serial` | PSPの入力欄、またはPS1 / PS2の処理手順 | 画像URL |
+| `serialPrefix` | PSP / PS1 / PS2の抽出処理 | PSP画像URL、シリアル再構成 |
+| `serialDigits` | PSPの抽出処理 | PSP画像URLの階層 |
+| `serialNumber` / `serialSuffix` | 品番抽出処理の中間値 | `serial` の再構成 |
+| `gameCode` | GBAの入力欄・抽出処理 | GameDB-GBAの検索キー |
+| `gameId` | Wii / GameCubeの照合結果 | GameTDB画像URL |
+| `title` | GBAのタイトルDBから抽出 | 必要に応じて表示・別処理へ利用 |
+| `imageKey` | GBAのタイトルDBから抽出 | Libretro画像URL |
 
-コレクション全体のバックアップを出力し、バックアップファイルから復元できます。復元前に確認を行い、既存データを上書きする場合は明示的な操作が必要です。
+`input.title`、`input.platform`、`input.code`、`input.codes`、`input.region`、`input.makerCode` は処理エンジンが各画面から受け取る入力データです。これらはそのまま `${...}` で使う予約変数ではありません。URLテンプレートで使いたい値は `variables` に名前を定義し、`source` で入力データから割り当てます。旧実装の `prefix`、`digits`、`gameId` などを全ハード共通の固定変数として持つ方式は廃止しました。`gameId` などは必要なハードの処理手順が生成します。
 
-## 公開・更新
+### 共通処理命令
 
-1. リポジトリの公開用ファイルをGitHubへ反映します。
-2. GitHub Pagesの公開設定を確認します。
-3. ブラウザーでサイトを開き、必要に応じて再読み込みします。
+| op | 機能 |
+|---|---|
+| `extract` | 入力・前段データから正規表現で値を取り出す |
+| `fetch` | URLテンプレートからJSONまたはテキストを取得する。複数URLにも対応 |
+| `lookup` | JSONオブジェクトからキーでレコードを取得する。地域別オブジェクトにも対応 |
+| `assign` | 前段の結果からタイトル・画像キーなどの値を変数へ割り当てる |
+| `parseDat` | DAT形式のゲームID・タイトル一覧を共通形式に変換する |
+| `resolveGameId` | タイトル・品番接頭辞・メーカーコード・地域を使い一意のゲームIDを特定する |
+| `set` | 既存変数を組み合わせて別の変数を作る |
 
-`index.html`、`styles.css`、`app.js`、`manifest.json`、`sw.js` は同じ公開ディレクトリに配置してください。
+未対応の命令は実行せずエラーにします。任意のJavaScriptをCSVから実行する仕組みは設けません。
 
-## 開発方針
+## 初期ハード設定
 
-まず所蔵ハードとソフトの登録・型番・箱絵取得を含む基本機能を完成させます。画面デザインの調整、カメラ/OCRの検証、アプリ化・端末別の最終確認はその後に行います。
+- Wii / GameCube：DATデータを取得し、ゲームIDを特定してGameTDBの画像URLを生成。
+- PlayStation / PlayStation 2：品番から画像URLを生成。
+- PSP：品番の英字部分・数字部分を分離して画像URLを生成。
+- Game Boy Advance：4文字ゲームコードでGameDB-GBAのタイトルデータを照合し、Libretroの画像名を生成。
+
+画像ファイルの存在、HTTP取得、ブラウザーでの表示は別の検証段階です。外部配信元のCORS、ホットリンク制限、ファイル名表記、地域収録状況によって取得できない場合があります。
+
+## 地域・メーカー
+
+地域辞書は `name` に地域コード、`coverRegionCode` に画像配信用コードを保存します。
+
+| name | coverRegionCode |
+|---|---|
+| JPN | JA |
+| USA | US |
+| EUR | EN |
+
+地域にはaliasesや独立したregionCodeを持たせません。メーカー辞書は必要な場合のみ `makerCode` を設定します。
+
+## 既存機能
+
+ゲーム登録・編集・削除・検索、辞書管理、シリーズ親子管理、ゲームCSV、辞書CSV、完全バックアップ（`.yuzo` / `.json`）、復元、IndexedDB / localStorage、画像手動URL指定、タイトル＋ハードでの画像検索、PWAキャッシュを維持する方針です。
+
+バックアップ形式 `retro-shelf-complete-backup-v6` は変更していません。内部辞書IDも維持します。
+
+## 導入
+
+1. 初回起動時に `yuzo_dictionary_cover_settings.csv` を自動で読み込み、辞書設定として保存します。
+2. CSV設定を更新した場合は、設定 → 辞書CSV読み込みから新しいCSVを取り込みます。
+3. 必要に応じて既存データを `.yuzo` でバックアップします。
+4. GitHub Pagesへフォルダー内のファイルを配置します。
+5. ブラウザーで再読み込みし、登録・編集・画像取得・バックアップ復元を確認します。
+
+## 検証上の注意
+
+構文・CSV形式・ZIP整合性の検証だけでは、外部データベースや実機PWAでの画像取得成功を保証しません。実タイトルによるGBA、Wii、GameCube、Sony系の取得試験が必要です。
