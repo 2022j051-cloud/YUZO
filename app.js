@@ -105,38 +105,10 @@ function normalizeEntry(raw) {
   const name = String(raw?.name || "").trim();
   const aliases = unique((Array.isArray(raw?.aliases) ? raw.aliases : []).map(x => String(x).trim()).filter(Boolean));
   const lookupConfig = raw?.lookupConfig && typeof raw.lookupConfig === "object" && !Array.isArray(raw.lookupConfig) ? { ...raw.lookupConfig } : {};
-  let legacyLookupType = String(raw?.lookupType || raw?.coverProvider || "");
-  if (["gametdb-wii", "gametdb-gc"].includes(legacyLookupType)) { lookupConfig.consolePath ||= legacyLookupType.endsWith("gc") ? "gc" : "wii"; legacyLookupType = "emulator-db-id"; }
-  if (["psx-covers", "ps2-covers", "psp-covers"].includes(legacyLookupType)) legacyLookupType = "serial-image";
-  if (legacyLookupType === "gamedb-gba") legacyLookupType = "code-title-image";
-  // One-time migration from v0.40 dictionary fields into the CSV-driven pipeline.
-  if (!lookupConfig.codeTemplate && typeof raw?.codeConfig?.template === "string") lookupConfig.codeTemplate = raw.codeConfig.template;
-  if (!lookupConfig.variables && raw?.codeConfig?.variables) lookupConfig.variables = raw.codeConfig.variables;
-  if (!lookupConfig.steps && legacyLookupType === "code-title-image" && raw?.titleDataUrls?.length) {
-    lookupConfig.steps = [
-      { op: "extract", from: "input.code", pattern: "(?:AGB[- ]?)?([A-Z0-9]{4})", groups: { gameCode: 1 } },
-      { op: "fetch", url: raw.titleDataUrls[0], response: "json", as: "database" },
-      { op: "lookup", from: "database", key: "${gameCode}", as: "record", region: "${region}" },
-      { op: "assign", target: "title", paths: ["record.title", "record.name", "record"] },
-      { op: "assign", target: "imageKey", paths: ["record.imageKey", "record.title", "record.name", "title"] }
-    ];
-  }
-  if (!lookupConfig.steps && legacyLookupType === "emulator-db-id" && raw?.titleDataUrls?.length) {
-    const prefixPattern = lookupConfig.consolePath === "gc" ? "DOL-([A-Z0-9]{4})" : "RVL-[A-Z0-9]([A-Z0-9]{4})";
-    lookupConfig.extensions ||= ["png", "jpg"];
-    lookupConfig.steps = [
-      { op: "fetch", urls: raw.titleDataUrls, response: "text", as: "source", combine: true },
-      { op: "parseDat", from: "source", as: "records" },
-      { op: "resolveGameId", from: "records", target: "gameId", prefixPattern, titleSource: "input.title", codeSource: "input.code", makerCodeSource: "input.makerCode", regionSource: "input.region", regionMap: { JPN: "J", USA: "E", EUR: "P" } }
-    ];
-  }
-  if (!lookupConfig.steps && legacyLookupType === "serial-image") {
-    lookupConfig.steps = [{ op: "extract", from: "input.code", pattern: "([A-Z]{4})-?([0-9]{5})", groups: { serialPrefix: 1, serialNumber: 2 } }, { op: "set", target: "serial", value: "${serialPrefix}-${serialNumber}" }];
-  }
-  if (lookupConfig.codeTemplate && !lookupConfig.variables) lookupConfig.variables = {};
   return {
-    id: String(raw?.id || makeId("entry")), name,
-    aliases: raw?.category === "地域" || raw?.categoryId === "region" ? [] : aliases,
+    id: String(raw?.entryId || raw?.id || makeId("entry")),
+    name,
+    aliases: raw?.category === "地域" ? [] : aliases,
     coverUrlTemplate: String(raw?.coverUrlTemplate || "").trim(),
     lookupConfig,
     coverRegionCode: String(raw?.coverRegionCode || ""),
@@ -154,7 +126,7 @@ function normalizeDictionaries(raw) {
     consumed.add(foundIndex);
     const found = source[foundIndex];
     return { ...def, id: def.id, name: def.name, binding: def.binding, multiple: def.multiple, required: def.required,
-      builtIn: true, entries: Array.isArray(found.entries) ? found.entries.map(rawEntry => normalizeEntry(def.id === "region" ? { ...rawEntry, name: rawEntry.regionCode || rawEntry.name, aliases: [] } : rawEntry)).filter(e => e.name) : def.entries };
+      builtIn: true, entries: Array.isArray(found.entries) ? found.entries.map(rawEntry => normalizeEntry(def.id === "region" ? { ...rawEntry, aliases: [] } : rawEntry)).filter(e => e.name) : def.entries };
   });
   source.forEach((rawCategory, index) => {
     if (consumed.has(index) || !rawCategory || !String(rawCategory.name || "").trim()) return;
@@ -164,7 +136,7 @@ function normalizeDictionaries(raw) {
       entries: (Array.isArray(rawCategory.entries) ? rawCategory.entries : []).map(normalizeEntry).filter(e => e.name) });
   });
   const regionCategory = categories.find(category => category.id === "region");
-  if (regionCategory) for (const item of regionCategory.entries) { item.aliases = []; delete item.regionCode; }
+  if (regionCategory) for (const item of regionCategory.entries) item.aliases = [];
   return { version: 2, categories };
 }
 function getCategory(id) { return dictionaries.categories.find(c => c.id === id); }
@@ -330,7 +302,7 @@ function renderCodeFields(existing = {}) {
       const [, key, fallback = ""] = m;
       if (["region", "coverRegion"].includes(key) || definitions[key]?.source) return `<span class="code-template-fixed">${escapeHtml(getTemplateValue(key, {}, definitions) || "（未設定）")}</span>`;
       const def = definitions[key] || {}, value = parsed[key] || fallback || "";
-      return `<label class="code-template-field"><span>${escapeHtml(def.label || key)}</span><input data-template-key="${escapeHtml(key)}" aria-label="${escapeHtml(ed)} ${escapeHtml(def.label || key)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(def.placeholder || fallback || key)}" ${def.maxLength ? `maxlength="${Number(def.maxLength)}"` : ""} autocomplete="off"></label>`;
+      return `<label class="code-template-field"><span>${escapeHtml(key)}</span><input data-template-key="${escapeHtml(key)}" aria-label="${escapeHtml(ed)} ${escapeHtml(key)}" value="${escapeHtml(value)}" ${def.pattern ? `pattern="${escapeHtml(def.pattern)}"` : ""} autocomplete="off"></label>`;
     }).join("");
     return `<div class="code-row"><span class="code-edition-label">${escapeHtml(ed)}</span><span class="generic-code-composer">${controls}<input type="hidden" data-code-edition="${escapeHtml(ed)}" value=""></span></div>`;
   }).join("");
@@ -338,22 +310,10 @@ function renderCodeFields(existing = {}) {
     const sync = () => {
       const values = {};
       let valid = (!template.includes("${region}") || Boolean(templateRegionValue())) && (!template.includes("${coverRegion}") || Boolean(templateCoverRegionValue()));
-      for (const token of templateTokens(template)) {
-        const definition = definitions[token.key];
-        if (definition?.source && definition.required !== false && !getTemplateValue(token.key, {}, definitions)) valid = false;
-      }
       row.querySelectorAll("[data-template-key]").forEach(input => {
         const key = input.dataset.templateKey, def = definitions[key] || {};
-        let value = input.value;
-        if (def.characterSet === "alphanumeric") value = value.replace(/[^A-Za-z0-9]/g, "");
-        if (def.characterSet === "digits") value = value.replace(/[^0-9]/g, "");
-        if (def.characterSet === "letters") value = value.replace(/[^A-Za-z]/g, "");
-        if (def.transform === "upper") value = value.toUpperCase();
-        if (def.transform === "lower") value = value.toLowerCase();
-        input.value = value; values[key] = value;
-        if (def.required !== false && !value) valid = false;
-        if (def.minLength && value.length < Number(def.minLength)) valid = false;
-        if (def.maxLength && value.length > Number(def.maxLength)) valid = false;
+        const value = input.value;
+        values[key] = value;
         if (def.pattern && value && !(new RegExp(`^(?:${def.pattern})$`)).test(value)) valid = false;
       });
       let output = template.replace(/\$\{([a-zA-Z][a-zA-Z0-9_]*)(?:\|([^}]*))?\}/g, (_, key, fallback = "") => encodeURIComponent(getTemplateValue(key, values, definitions) || fallback));
@@ -969,7 +929,7 @@ function resizeImage(file, maxEdge = 900, quality = 0.82) {
 }
 function openTitleImageSearch() {
   const title = $("title").value.trim(), platform = $("platform").value.trim();
-  if (!title || !platform) { showToast("タイトルとハードを入力してください"); return; }
+  if (!platform) { showToast("ハードを選択してください"); return; }
   const query = [title, platform, "ゲーム パッケージ 表紙"].filter(Boolean).join(" ");
   window.open("https://www.google.com/search?tbm=isch&q=" + encodeURIComponent(query), "_blank", "noopener,noreferrer");
 }
@@ -1065,14 +1025,17 @@ function parseGameDat(text) {
 }
 async function executeLookupPipeline(hardware, input) {
   const config = hardware.lookupConfig || {}, context = {
-    region: input.region, coverRegion: templateCoverRegionValue(),
+    region: input.region, coverRegion: templateCoverRegionValue(), code: input.codes[0] || "",
     input: { title: input.title, platform: input.platform, region: input.region, code: input.codes[0] || "", codes: input.codes, makerCode: templateMakerCodeValue() }
   };
   for (const [key, definition] of Object.entries(config.variables || {})) {
     if (definition?.source) context[key] = readPath(context, definition.source);
-    else if (definition && Object.prototype.hasOwnProperty.call(definition, "default")) context[key] = definition.default;
   }
   const state = {}, logs = [`ハード: ${input.platform}`, `品番: ${context.input.code || "（未入力）"}`, `地域: ${context.region || "（未選択）"}`];
+  const template = hardware.coverUrlTemplate;
+  if (!template) throw new Error("カバー画像URLテンプレートが未設定です");
+  // Show a partially expanded template immediately; later steps may resolve more variables.
+  $("coverUrl").value = makeCoverUrl(template, context);
   setCoverLookupLog(logs);
   const steps = Array.isArray(config.steps) ? config.steps : [];
   for (const step of steps) {
@@ -1123,27 +1086,30 @@ async function executeLookupPipeline(hardware, input) {
     } else throw new Error(`未対応の処理命令: ${op}`);
     setCoverLookupLog(logs);
   }
-  const template = hardware.coverUrlTemplate;
-  if (!template) throw new Error("カバー画像URLテンプレートが未設定です");
-  const candidates = [];
-  const extensions = config.extensions || [config.extension || "png"];
-  const coverRegions = config.coverRegions || [context.coverRegion || ""];
-  for (const coverRegion of coverRegions) for (const extension of extensions) {
-    const rawUrl = makeCoverUrl(template, { ...context, coverRegion, extension });
-    if (rawUrl.includes("${")) throw new Error(`URLテンプレートに未定義の変数があります: ${rawUrl}`);
-    const url = normalizeImageUrl(rawUrl);
-    if (url) candidates.push(url);
+  const rawUrl = makeCoverUrl(template, context);
+  // Keep the generated URL visible even when URL validation or image loading fails.
+  $("coverUrl").value = rawUrl;
+  if (rawUrl.includes("${")) throw new Error(`URLテンプレートに未定義の変数があります: ${rawUrl}`);
+  const url = normalizeImageUrl(rawUrl);
+  if (!url) throw new Error(`生成URLが不正です: ${rawUrl}`);
+  logs.push(`画像確認: ${url}`);
+  setCoverLookupLog(logs);
+  if (await probeImage(url)) {
+    logs.push("結果: 画像を取得しました");
+    setCoverLookupLog(logs);
+    return { url, title: input.title, variables: context };
   }
-  for (const url of unique(candidates)) { logs.push(`画像確認: ${url}`); setCoverLookupLog(logs); if (await probeImage(url)) { logs.push("結果: 画像を取得しました"); setCoverLookupLog(logs); return { url, title: input.title, variables: context }; } }
-  setCoverLookupLog(logs); throw new Error("画像が見つかりませんでした。生成URL・変数・配信元を確認してください");
+  setCoverLookupLog(logs);
+  throw new Error(`画像を読み込めませんでした: ${url}`);
 }
 $("lookupCodeCoverBtn").addEventListener("click", async () => {
   const title = $("title").value.trim(), platform = $("platform").value.trim(), region = $("region").value.trim();
   const codes = [...$("editionCodes").querySelectorAll("[data-code-edition]")].map(input => input.value.trim()).filter(Boolean);
   const hardware = getHardwareEntry(platform);
-  if (!title || !platform) { showToast("タイトルとハードを入力してください"); return; }
+  if (!platform) { showToast("ハードを選択してください"); return; }
   if (!hardware?.coverUrlTemplate) { showToast("このハードの辞書にカバー画像URLテンプレートがありません"); return; }
   const button = $("lookupCodeCoverBtn"), original = button.textContent; button.disabled = true; button.textContent = "画像取得中…";
+  $("coverUrl").value = "";
   const attempts = codes.length ? codes : [""];
   try {
     let result, lastError;
@@ -1341,7 +1307,7 @@ $("saveDictionaryEntry").addEventListener("click", async () => {
     const oldSnapshot = { ...existing, aliases: [...(existing.aliases || [])] };
     if (existing.name !== name) replaceEntryReferences(category, oldSnapshot, name);
     existing.name = name; existing.aliases = aliases;
-    if (category.id === "hardware") { existing.coverUrlTemplate = coverUrlTemplate; existing.lookupConfig = lookupConfig; delete existing.lookupType; delete existing.titleDataUrls; delete existing.codeConfig; }
+    if (category.id === "hardware") { existing.coverUrlTemplate = coverUrlTemplate; existing.lookupConfig = lookupConfig; }
     if (isRegion) { existing.aliases = []; existing.coverRegionCode = $("dictEntryCoverRegionCode").value.trim().toUpperCase(); delete existing.regionCode; }
     if (category.id === "maker") existing.makerCode = $("dictEntryMakerCode").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (category.id === "series") existing.parentId = parentId;
@@ -1448,12 +1414,11 @@ $("exportCsv").addEventListener("click", () => {
   download(filename, csvText(rows), "text/csv;charset=utf-8"); $("dataMessage").textContent = `ゲームCSVを書き出しました（${filename}）。画像本体は含まれません。`;
 });
 function exportDictionaryCsv() {
-  const rows = [["category", "name", "aliases", "coverUrlTemplate", "lookupConfig", "coverRegionCode", "makerCode", "parentName"]];
+  const rows = [["category", "entryId", "name", "aliases", "coverUrlTemplate", "lookupConfig", "coverRegionCode", "makerCode", "parentEntryId"]];
   dictionaries.categories.forEach(category => {
-    if (!category.entries.length) rows.push([category.name, "", "", "", "", "", "", ""]);
+    if (!category.entries.length) rows.push([category.name, "", "", "", "", "", "", "", ""]);
     category.entries.forEach(item => {
-      const parent = category.id === "series" ? category.entries.find(entry => entry.id === item.parentId) : null;
-      rows.push([category.name, item.name, category.id === "region" ? "" : (item.aliases || []).join("|"), item.coverUrlTemplate || "", category.id === "hardware" ? JSON.stringify(item.lookupConfig || {}) : "", item.coverRegionCode || "", item.makerCode || "", parent?.name || ""]);
+      rows.push([category.name, item.id, item.name, category.id === "region" ? "" : (item.aliases || []).join("|"), item.coverUrlTemplate || "", category.id === "hardware" ? JSON.stringify(item.lookupConfig || {}) : "", item.coverRegionCode || "", item.makerCode || "", item.parentId || ""]);
     });
   });
   const filename = askExportFilename("yuuzo-dictionaries", ".csv"); if (!filename) return;
@@ -1505,44 +1470,36 @@ $("importDictionaryCsv").addEventListener("change", async event => {
       const categoryName = (row[idx("category")] || "").trim(); if (!categoryName) continue;
       const category = findOrCreateCategoryByName(categoryName);
       const rawName = (row[idx("name")] || "").trim();
-      const name = category.id === "region" && idx("regionCode") >= 0 && row[idx("regionCode")] ? row[idx("regionCode")].trim() : rawName;
+      const name = rawName;
       if (!name) continue;
       const aliases = category.id === "region" ? [] : unique((idx("aliases") >= 0 ? row[idx("aliases")] || "" : "").split("|").map(x => x.trim()).filter(Boolean));
-      let existing = category.entries.find(item => normalizeName(item.name) === normalizeName(name));
+      const entryId = (row[idx("entryId")] || "").trim();
+      let existing = (entryId ? category.entries.find(item => item.id === entryId) : null) || category.entries.find(item => normalizeName(item.name) === normalizeName(name));
       let config = {};
       if (category.id === "hardware") {
         try { config = JSON.parse((idx("lookupConfig") >= 0 ? row[idx("lookupConfig")] : "") || "{}"); } catch (_) { config = {}; }
-        if (!config.codeTemplate && idx("codeConfig") >= 0 && row[idx("codeConfig")]) { try { config.codeTemplate = JSON.parse(row[idx("codeConfig")]).template || ""; } catch (_) {} }
-        if (!config.steps && idx("lookupType") >= 0 && idx("titleDataUrls") >= 0 && row[idx("titleDataUrls")]) {
-          const urls = row[idx("titleDataUrls")].split("|").filter(Boolean);
-          if (row[idx("lookupType")] === "code-title-image") config.steps = [{ op: "extract", from: "input.code", pattern: "(?:AGB[- ]?)?([A-Z0-9]{4})", groups: { gameCode: 1 } }, { op: "fetch", url: urls[0], response: "json", as: "database" }, { op: "lookup", from: "database", key: "${gameCode}", as: "record", region: "${region}" }, { op: "assign", target: "title", paths: ["record.title", "record.name", "record"] }, { op: "assign", target: "imageKey", paths: ["record.imageKey", "record.title", "record.name", "title"] }];
-          if (row[idx("lookupType")] === "emulator-db-id") { const prefixPattern = config.consolePath === "gc" ? "DOL-([A-Z0-9]{4})" : "RVL-[A-Z0-9]([A-Z0-9]{4})"; config.extensions ||= ["png", "jpg"]; config.steps = [{ op: "fetch", urls, response: "text", as: "source", combine: true }, { op: "parseDat", from: "source", as: "records" }, { op: "resolveGameId", from: "records", target: "gameId", prefixPattern, titleSource: "input.title", codeSource: "input.code", makerCodeSource: "input.makerCode", regionSource: "input.region", regionMap: { JPN: "J", USA: "E", EUR: "P" } }]; }
-          if (row[idx("lookupType")] === "serial-image") config.steps = [{ op: "extract", from: "input.code", pattern: "([A-Z]{4})-?([0-9]{5})", groups: { serialPrefix: 1, serialNumber: 2 } }, { op: "set", target: "serial", value: "${serialPrefix}-${serialNumber}" }];
-        }
       }
       if (existing) {
         if (category.id !== "region") { const proposed = unique([...(existing.aliases || []), ...aliases]); if (checkCollision(category, existing.name, proposed, existing.id)) { skipped++; continue; } existing.aliases = proposed; }
-        if (category.id === "region") { existing.aliases = []; existing.coverRegionCode = row[idx("coverRegionCode")] || existing.coverRegionCode || ""; delete existing.regionCode; }
-        if (category.id === "maker") existing.makerCode = row[idx("makerCode")] || existing.makerCode || "";
-        if (category.id === "hardware") { existing.coverUrlTemplate = row[idx("coverUrlTemplate")] || existing.coverUrlTemplate || ""; if (Object.keys(config).length) existing.lookupConfig = config; delete existing.lookupType; delete existing.titleDataUrls; delete existing.codeConfig; }
+        if (entryId) existing.id = entryId;
+        if (category.id === "region") { existing.aliases = []; existing.coverRegionCode = row[idx("coverRegionCode")] || ""; }
+        if (category.id === "maker") existing.makerCode = row[idx("makerCode")] || "";
+        if (category.id === "hardware") { existing.coverUrlTemplate = row[idx("coverUrlTemplate")] || ""; existing.lookupConfig = config; }
+        if (idx("parentEntryId") >= 0) existing.parentId = (row[idx("parentEntryId")] || "").trim();
         merged++;
       } else {
         if (checkCollision(category, name, aliases)) { skipped++; continue; }
         const item = addEntry(category, name, aliases);
+        if (entryId) item.id = entryId;
         if (category.id === "region") { item.aliases = []; item.coverRegionCode = row[idx("coverRegionCode")] || ""; }
         if (category.id === "maker") item.makerCode = row[idx("makerCode")] || "";
         if (category.id === "hardware") { item.coverUrlTemplate = row[idx("coverUrlTemplate")] || ""; item.lookupConfig = config; }
+        if (idx("parentEntryId") >= 0) item.parentId = (row[idx("parentEntryId")] || "").trim();
         added++;
       }
     }
-    const seriesCategory = getCategory("series");
-    if (seriesCategory && idx("parentName") >= 0) for (const row of rows) {
-      if (normalizeName(row[idx("category")] || "") !== normalizeName(seriesCategory.name)) continue;
-      const child = resolveEntry(seriesCategory, (row[idx("name")] || "").trim()), parent = resolveEntry(seriesCategory, (row[idx("parentName")] || "").trim());
-      if (child) child.parentId = parent && parent.id !== child.id ? parent.id : "";
-    }
     await persistDictionaries(); await persist(); renderDictionaryCategories(); renderRegionOptions(); updateDatalists();
-    $("dataMessage").textContent = `辞書CSVを読み込みました。新規 ${added}件、統合 ${merged}件、重複スキップ ${skipped}件。旧CSVの廃止列も可能な範囲で移行しました。`;
+    $("dataMessage").textContent = `辞書CSVを読み込みました。新規 ${added}件、統合 ${merged}件、重複スキップ ${skipped}件。`;
     showToast(`辞書項目を${added + merged}件反映しました`);
   } catch (_) { $("dataMessage").textContent = "辞書CSVを読み込めませんでした。category・name・lookupConfigの形式を確認してください。"; }
   event.target.value = "";
@@ -1628,18 +1585,14 @@ async function loadBundledDictionaryCsv() {
     if (category.entries.some(item => normalizeName(item.name) === normalizeName(name))) continue;
     const aliases = category.id === "region" ? [] : (row[idx("aliases")] || "").split("|").map(value => value.trim()).filter(Boolean);
     const item = addEntry(category, name, aliases);
+    item.id = (row[idx("entryId")] || "").trim() || item.id;
     if (category.id === "region") { item.aliases = []; item.coverRegionCode = row[idx("coverRegionCode")] || ""; }
     if (category.id === "maker") item.makerCode = row[idx("makerCode")] || "";
     if (category.id === "hardware") {
       item.coverUrlTemplate = row[idx("coverUrlTemplate")] || "";
       try { item.lookupConfig = JSON.parse(row[idx("lookupConfig")] || "{}"); } catch (_) { throw new Error(`${name} のlookupConfig JSONが不正です`); }
     }
-  }
-  const series = getCategory("series");
-  if (series && idx("parentName") >= 0) for (const row of rows) {
-    if (normalizeName(row[idx("category")] || "") !== normalizeName(series.name)) continue;
-    const child = resolveEntry(series, row[idx("name")] || ""), parent = resolveEntry(series, row[idx("parentName")] || "");
-    if (child) child.parentId = parent && parent.id !== child.id ? parent.id : "";
+    item.parentId = (row[idx("parentEntryId")] || "").trim();
   }
 }
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("./sw.js").catch(() => {});

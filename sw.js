@@ -1,4 +1,4 @@
-const CACHE = "yuzo-relaunch-v1.0";
+const CACHE = "yuzo-relaunch-v1.1";
 const FILES = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.json", "./yuzo_dictionary_cover_settings.csv"];
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES))));
 self.addEventListener("activate", event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key))))));
